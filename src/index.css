@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #04070E;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    overflow: hidden;
+  }
+}
+
+.game-frame-16x9 {
+  position: relative;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #080C16;
+  transform-origin: center center;
+}
+
+@media (orientation: portrait) {
+  .game-frame-16x9 {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 100vh;
+    width: 100dvh;
+    height: 100vw;
+    height: 100dvw;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+}
+
+.font-display {
+  font-family: 'Outfit', 'Chakra Petch', system-ui, sans-serif;
+}
+
+.font-hud {
+  font-family: 'Chakra Petch', 'Outfit', system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes speedLineStream {
+  0% {
+    transform: translateY(-35%) scaleY(0.75);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translateY(115%) scaleY(1.25);
+    opacity: 0;
+  }
+}
+
+.speed-line {
+  animation: speedLineStream 0.42s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speed-line {
+    animation: none;
+    opacity: 0.18;
+  }
+}
