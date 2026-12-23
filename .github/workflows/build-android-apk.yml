@@ -16,7 +16,7 @@ permissions:
 jobs:
   build-apk:
     name: Build APK Android 17 (API 37)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -33,25 +33,64 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android 17 SDK (API 37) with safe fallback to API 36
+      - name: Locate & Configure Android SDK (No legacy setup-android@v3)
         id: sdk
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          if sdkmanager --list 2>/dev/null | grep -q "platforms;android-37"; then
-            echo "Installing Android 17 (API 37) platform & build-tools..."
-            sdkmanager "platforms;android-37" "build-tools;37.0.0" || sdkmanager "platforms;android-37" "build-tools;36.0.0"
-            echo "api=37" >> "$GITHUB_OUTPUT"
-          elif sdkmanager --list 2>/dev/null | grep -q "platforms;android-36"; then
-            echo "API 37 not yet on runner mirror; installing Android 16 (API 36) compatible with Android 17 devices..."
-            sdkmanager "platforms;android-36" "build-tools;36.0.0"
-            echo "api=36" >> "$GITHUB_OUTPUT"
-          else
-            sdkmanager "platforms;android-35" "build-tools;35.0.0"
-            echo "api=35" >> "$GITHUB_OUTPUT"
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT"
+
+          # Find preinstalled sdkmanager or install official latest cmdline-tools
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
           fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Downloading official Android Command-line Tools..."
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+            unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-unzip
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdline-unzip/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -f /tmp/cmdline-tools.zip
+            rm -rf /tmp/cmdline-unzip
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          chmod +x "$SDKMANAGER" || true
+          echo "Using sdkmanager: $SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "sdk_root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
+
+          # Accept licenses safely without pipefail killing `yes`
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          set -e
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
+
+          # Pick Android 17 (API 37) if available, otherwise fallback cleanly to API 36 / 35
+          LIST_OUT="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          if echo "$LIST_OUT" | grep -q "platforms;android-37"; then
+            echo "Installing Android 17 (API 37)..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
+            API_LEVEL="37"
+          elif echo "$LIST_OUT" | grep -q "platforms;android-36"; then
+            echo "Installing Android 16 (API 36) compatible with Android 17 devices..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;35.0.0" || true
+            API_LEVEL="36"
+          else
+            echo "Installing Android 15 (API 35)..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
+            API_LEVEL="35"
+          fi
+
+          echo "api=$API_LEVEL" >> "$GITHUB_OUTPUT"
+          echo "Selected API level: $API_LEVEL"
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -74,13 +113,15 @@ jobs:
           ANDROID_MIN_API: 24
           APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
           APP_VERSION_CODE: ${{ github.run_number }}
-        run: node scripts/configure-android-17.mjs
+        run: |
+          node scripts/configure-android-17.mjs
+          echo "sdk.dir=${{ steps.sdk.outputs.sdk_root }}" > android/local.properties
 
       - name: Build installable Android APK (Debug / Direct Install)
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK output
         run: |
