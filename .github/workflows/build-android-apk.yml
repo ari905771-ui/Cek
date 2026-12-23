@@ -22,7 +22,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 24 (Required by Capacitor CLI)
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -33,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Locate & Configure Android SDK (API 36 / API 35 Stable)
+      - name: Setup Android SDK (API 35 Stable)
         id: sdk
         shell: bash
         run: |
@@ -41,59 +41,34 @@ jobs:
           SYS_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDK_ROOT="$SYS_SDK"
 
-          # Use a writable user-owned SDK dir if system runner SDK is read-only
-          if [ ! -d "$SDK_ROOT" ] || [ ! -w "$SDK_ROOT" ]; then
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] && { [ ! -d "$SDK_ROOT" ] || [ ! -w "$SDK_ROOT" ]; }; then
             SDK_ROOT="$HOME/android-sdk"
             mkdir -p "$SDK_ROOT"
           fi
 
-          SDKMANAGER="$(find "$SYS_SDK/cmdline-tools" "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Downloading official Android Command-line Tools..."
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-            unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-unzip
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv /tmp/cmdline-unzip/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-            rm -f /tmp/cmdline-tools.zip /tmp/cmdline-unzip
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-            chmod +x "$SDKMANAGER" 2>/dev/null || true
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ]; then
+            SDKMANAGER="$(find "$SYS_SDK/cmdline-tools" "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [ -z "$SDKMANAGER" ]; then
+              SDKMANAGER="$(command -v sdkmanager || true)"
+            fi
+            if [ -z "$SDKMANAGER" ]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+              unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-unzip
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv /tmp/cmdline-unzip/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+              rm -f /tmp/cmdline-tools.zip /tmp/cmdline-unzip
+              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+              chmod +x "$SDKMANAGER" 2>/dev/null || true
+            fi
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || exit 1
           fi
 
-          echo "Using sdkmanager: $SDKMANAGER (SDK_ROOT=$SDK_ROOT)"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "sdk_root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
-
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" > /dev/null 2>&1 || true
-
-          PKG_LIST="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
-          BT_36="$(echo "$PKG_LIST" | grep -oE 'build-tools;36\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
-          BT_35="$(echo "$PKG_LIST" | grep -oE 'build-tools;35\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
-          [ -z "$BT_35" ] && BT_35="build-tools;35.0.0"
-
-          API_LEVEL=""
-          if echo "$PKG_LIST" | grep -q "platforms;android-36"; then
-            BT_TARGET="${BT_36:-$BT_35}"
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "$BT_TARGET" && API_LEVEL="36"
-          fi
-          if [ -z "$API_LEVEL" ]; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "$BT_35" && API_LEVEL="35"
-          fi
-
-          if [ -z "$API_LEVEL" ]; then
-            echo "ERROR: Tidak dapat menginstall platform Android SDK."
-            exit 1
-          fi
-
-          echo "api=$API_LEVEL" >> "$GITHUB_OUTPUT"
-          echo "Selected API level: $API_LEVEL"
-          ls -la "$SDK_ROOT/platforms" 2>/dev/null || true
-          ls -la "$SDK_ROOT/build-tools" 2>/dev/null || true
+          echo "api=35" >> "$GITHUB_OUTPUT"
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -101,8 +76,8 @@ jobs:
       - name: Build web game bundle (Vite -> dist/)
         run: npm run build
 
-      - name: Install Capacitor Android wrapper (CI only)
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
+      - name: Install Capacitor 7 Android wrapper (CI only)
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
 
       - name: Generate native Android project & sync assets
         run: |
@@ -110,17 +85,20 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure Spiderme Android (API ${{ steps.sdk.outputs.api }}), Landscape Fullscreen & Icons
+      - name: Configure Spiderme Android (API 35), Landscape Fullscreen & Icons
         env:
-          ANDROID_TARGET_API: ${{ steps.sdk.outputs.api }}
+          ANDROID_TARGET_API: 35
           ANDROID_MIN_API: 24
           APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
           APP_VERSION_CODE: ${{ github.run_number }}
         run: |
           node scripts/configure-android-17.mjs
           echo "sdk.dir=${{ steps.sdk.outputs.sdk_root }}" > android/local.properties
+          if ! grep -q "org.gradle.jvmargs" android/gradle.properties 2>/dev/null; then
+            echo "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8" >> android/gradle.properties
+          fi
 
-      - name: Build installable Android APK (Debug / Direct Install)
+      - name: Build installable Android APK (Debug)
         working-directory: android
         run: |
           chmod +x gradlew
@@ -129,10 +107,15 @@ jobs:
       - name: Rename APK output
         run: |
           mkdir -p apk-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/Spiderme-Android-API${{ steps.sdk.outputs.api }}-v${{ github.run_number }}.apk"
+          APK_SRC="$(find android/app/build/outputs/apk -name "*.apk" -type f | head -n 1)"
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: APK output file not found!"
+            exit 1
+          fi
+          cp "$APK_SRC" "apk-output/Spiderme-Android-v${{ github.run_number }}.apk"
           ls -lh apk-output/
 
-      - name: Upload APK Artifact (Download di Tab Actions)
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Spiderme-Android-APK

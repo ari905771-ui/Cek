@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { WifiOff } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoadingScreen } from './components/LoadingScreen';
 import { OpenWorldView } from './components/OpenWorldView';
 import { SettingsModal } from './components/SettingsModal';
 import { auth } from './firebase';
 import { audioEngine } from './game/audio';
+import { enterLandscapeFullscreen, isMobileOrTouchDevice } from './game/orientation';
 import {
   loadLocalSave,
   persistLocalSave,
@@ -29,6 +29,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [mpPlayerId] = useState(() => `p_${Math.random().toString(36).slice(2, 9)}`);
+  const autoFullscreenTriedRef = useRef(false);
 
   // WebSocket Open World (/ws/world)
   const worldWsRef = useRef<WebSocket | null>(null);
@@ -54,6 +55,22 @@ export function App() {
       audioEngine.stopMusic();
     };
   }, [loading]);
+
+  // Request true landscape fullscreen on first mobile browser touch (native APK handles fullscreen in MainActivity)
+  useEffect(() => {
+    const isCapacitorNative = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+    if (isCapacitorNative || !isMobileOrTouchDevice()) return;
+
+    const tryAutoFullscreen = () => {
+      if (autoFullscreenTriedRef.current) return;
+      autoFullscreenTriedRef.current = true;
+      void enterLandscapeFullscreen(true);
+    };
+    window.addEventListener('pointerdown', tryAutoFullscreen, { passive: true, once: true });
+    return () => window.removeEventListener('pointerdown', tryAutoFullscreen);
+  }, []);
 
   // Connect / disconnect real-time Open World WebSocket (/ws/world)
   useEffect(() => {
@@ -244,19 +261,13 @@ export function App() {
     <ErrorBoundary>
       <div className="flex h-full w-full items-center justify-center overflow-hidden bg-[#04070E]">
         <div className="game-frame-16x9 text-slate-100">
-          {isOffline && (
-            <div className="pointer-events-none fixed left-1/2 top-2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-slate-950/95 px-3 py-1 text-[11px] font-semibold text-amber-300 shadow-lg">
-              <WifiOff className="h-3.5 w-3.5" />
-              <span>Mode Offline — Tersimpan lokal</span>
-            </div>
-          )}
-
           {loading ? (
             <LoadingScreen onReady={() => setLoading(false)} />
           ) : (
             <OpenWorldView
               save={save}
-              networkMode={networkMode}
+              networkMode={isOffline ? 'offline' : networkMode}
+              isDeviceOffline={isOffline}
               localPlayerId={mpPlayerId}
               worldPeers={worldPeers}
               worldConnected={worldConnected}

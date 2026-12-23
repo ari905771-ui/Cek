@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { audioEngine } from './audio';
-import { HERO_SKILLS } from './characters';
+import { HERO_FLIGHT_SKILLS, HERO_SKILLS } from './characters';
 import {
   animateCharacterRig,
   animatePedestrianRig,
@@ -31,6 +31,7 @@ import {
   buildStreetLampMesh,
   buildSuspensionBridgeMesh,
   buildTrainingDummyMesh,
+  buildWifeNpcMesh,
   createEmojiBubbleSprite,
   createNameTagSprite,
   type AirplaneRig,
@@ -53,6 +54,15 @@ export type CutscenePhase =
   | 'hero_slam'
   | 'done';
 export type NearBuildingKind = 'shop' | 'dojo' | 'arcade' | 'arena' | null;
+
+export interface StoryDialogData {
+  id: string;
+  speaker: string;
+  role: string;
+  accentHex: string;
+  text: string;
+  portraitLabel: string;
+}
 
 export interface OpenWorldHudSnapshot {
   vehicle: WorldVehicleKind;
@@ -85,10 +95,16 @@ export interface OpenWorldHudSnapshot {
   activeSkillName: string;
   activeSkillShortLabel: string;
   activeSkillColor: string;
+  activeFlightName: string;
+  activeFlightShortLabel: string;
+  activeFlightColor: string;
   skillCooldown: number;
   skillMaxCooldown: number;
   cutscenePhase: CutscenePhase;
   cutsceneCaption: string;
+  storyDialog: StoryDialogData | null;
+  isEndingMovie: boolean;
+  endingMovieCaption: string;
   missionStep: number;
   missionTitle: string;
   missionHint: string;
@@ -100,6 +116,7 @@ export interface OpenWorldHudSnapshot {
   bossMaxHp: number;
   bossDefeated: boolean;
   nearBoss: boolean;
+  lastHitInfo: { target: string; dmg: number; hp: number; maxHp: number } | null;
   radarVehicles: Array<{ x: number; z: number; kind: Exclude<WorldVehicleKind, 'foot'> }>;
   radarPeers: Array<{ x: number; z: number; name: string; vehicle: WorldVehicleKind }>;
   radarEnemies: Array<{ x: number; z: number; isBoss?: boolean }>;
@@ -312,7 +329,7 @@ const LANDMARKS = {
   shop: { x: -12, z: 42, buildingX: -24, buildingZ: 42 },
   dojo: { x: 12, z: 42, buildingX: 24, buildingZ: 42 },
   arcade: { x: -12, z: -14, buildingX: -24, buildingZ: -14 },
-  arena: { x: 0, z: -90 },
+  arena: { x: 185, z: -135 },
 };
 
 function createSkyMat(): THREE.ShaderMaterial {
@@ -548,8 +565,8 @@ export class OpenWorldCityEngine {
   private dragonX = LANDMARKS.arena.x;
   private dragonZ = LANDMARKS.arena.z;
   private dragonYaw = 0;
-  private bossHp = 500;
-  private bossMaxHp = 500;
+  private bossHp = 1200;
+  private bossMaxHp = 1200;
   private bossDefeated = false;
   private bossFireTimer = 2.4;
 
@@ -559,6 +576,9 @@ export class OpenWorldCityEngine {
   private isSkySwinging = false;
   private skySwingAnchor = { x: 0, y: 28, z: 0 };
   private skySwingTimer = 0;
+  private skySwingDuration = 1.5;
+  private flightFxTimer = 0;
+  private flightSlamOnLand = false;
   private glideVx = 0;
   private glideVz = 0;
   private isLampZipping = false;
@@ -577,7 +597,9 @@ export class OpenWorldCityEngine {
   private playerHp = 100;
   private playerMaxHp = 100;
   private heroLevel = 1;
-  private heroPower = 25;
+  private heroPower = 28;
+  private lastHitInfo: { target: string; dmg: number; hp: number; maxHp: number } | null = null;
+  private lastHitTimer = 0;
   private missionStep = 0; // 0: shop, 1: dojo, 2: ninjas, 3: arcade, 4: patrol+commander, 5: dragon, 6: free roam
   private trainingHits = 0;
   private ninjasDefeated = 0;
@@ -585,11 +607,22 @@ export class OpenWorldCityEngine {
   private commanderDefeated = false;
   private usedSkyOrLamp = false;
 
-  // Origin Cutscene State (Burger + Coca-Cola + Spider inside!)
+  // Origin Cutscene State (Burger + Coca-Cola + Spider inside!) + Wife NPC Sari + Story Dialogs + Final Ending Movie
+  private wifeRig!: CharacterRig;
+  private wifeX = -2.2;
+  private wifeZ = 64.5;
+  private wifeYaw = 0.7;
   private cutscenePhase: CutscenePhase = 'walk_buy';
   private cutsceneTime = 0;
   private cutsceneCaption = 'Jalan-jalan sore, laper banget nih! Beli Burger sama Coca-Cola ah!';
   private spokenStages = new Set<string>();
+  private storyDialog: StoryDialogData | null = null;
+  private storyDialogTimer = 0;
+  private endingMoviePhase: 'idle' | 'playing' | 'done' = 'idle';
+  private endingMovieTime = 0;
+  private endingMovieCaption = '';
+  private endingFireworkTimer = 0;
+  private spokenEndingBeats = new Set<number>();
 
   // Player Physics State (San Andreas Spawn at Grove Street!)
   private px = 0;
@@ -848,12 +881,27 @@ export class OpenWorldCityEngine {
     this.resizeObserver.observe(container);
 
     this.applyGraphicsSettings(save.settings);
+    this.recomputeHeroPowerFromUpgrade();
     // Trigger opening Burger & Coca-Cola Spider Origin Cutscene!
     this.emitCutsceneVoice('walk_buy', 'Jalan-jalan sore, laper banget nih! Beli Burger sama Coca-Cola ah!');
 
     this.emitHud();
     this.lastTs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  public syncSaveData(nextSave: PlayerSaveData) {
+    this.save = nextSave;
+    this.recomputeHeroPowerFromUpgrade();
+    this.emitHud();
+  }
+
+  private recomputeHeroPowerFromUpgrade() {
+    const upgradeLv = Math.max(1, Math.min(10, this.save.characterLevels?.[this.activeCharId] || 1));
+    const dojoBonus = Math.min(16, Math.floor(this.trainingHits / 3) * 4);
+    this.heroLevel = upgradeLv;
+    // Lv.1 = 28 DMG -> Lv.10 = 100 DMG (plus optional dojo bonus capped at 100)
+    this.heroPower = Math.min(100, 28 + (upgradeLv - 1) * 8 + (upgradeLv < 10 ? dojoBonus : 0));
   }
 
   public applyGraphicsSettings(settings: GameSettings) {
@@ -946,6 +994,122 @@ export class OpenWorldCityEngine {
     this.vomitPuffs.forEach((p) => (p.visible = false));
   }
 
+  private showStoryDialog(
+    id: string,
+    speaker: string,
+    role: string,
+    accentHex: string,
+    text: string,
+    portraitLabel: string
+  ) {
+    this.storyDialog = { id, speaker, role, accentHex, text, portraitLabel };
+    this.storyDialogTimer = 7.0;
+    audioEngine.speakDubbingId(text);
+    this.emitHud();
+  }
+
+  public dismissStoryDialog() {
+    if (!this.storyDialog) return;
+    this.storyDialog = null;
+    this.storyDialogTimer = 0;
+    audioEngine.stopDubbing();
+    this.emitHud();
+  }
+
+  private triggerEndingMovie() {
+    if (this.endingMoviePhase === 'playing') return;
+    audioEngine.stopDubbing();
+    this.storyDialog = null;
+    this.storyDialogTimer = 0;
+    this.endingMoviePhase = 'playing';
+    this.endingMovieTime = 0;
+    this.endingFireworkTimer = 0;
+    this.spokenEndingBeats.clear();
+    this.setVehicle('foot');
+    this.isSkySwinging = false;
+    this.isLampZipping = false;
+    this.perchedLamp = null;
+    this.webRope.visible = false;
+    this.px = 0;
+    this.py = 0;
+    this.pz = 66;
+    this.yaw = Math.PI;
+    this.wifeX = -1.8;
+    this.wifeZ = 66;
+    this.wifeYaw = Math.PI;
+    this.endingMovieCaption = 'Sari (Istri Arie): "Kamu berhasil mengalahkan Master Naga, suamiku! Kota 3D akhirnya damai!"';
+    audioEngine.playLevelClear();
+    audioEngine.speakDubbingId('Kamu berhasil mengalahkan Master Naga, suamiku! Kota 3D akhirnya damai!');
+    this.emitHud();
+  }
+
+  public skipEndingMovie() {
+    if (this.endingMoviePhase !== 'playing') return;
+    audioEngine.stopDubbing();
+    this.endingMoviePhase = 'done';
+    this.endingMovieCaption = '';
+    this.wifeX = -3.8;
+    this.wifeZ = 64.8;
+    if (this.missionStep < 6) {
+      this.missionStep = 6;
+    }
+    this.updateMissionBeacon();
+    this.showStoryDialog(
+      'ending_free',
+      'Sari (Istri Arie)',
+      'Istri Arie • Grove Street',
+      '#EC4899',
+      'Kota sudah aman! Yuk jelajahi semua sudut Kota 3D & coba semua 29 hero keren!',
+      'SR'
+    );
+  }
+
+  public replayEndingMovie() {
+    this.triggerEndingMovie();
+  }
+
+  public teleportCity(cityName: 'grove' | 'la' | 'miami' | 'spongebob') {
+    audioEngine.unlock();
+    audioEngine.playPowerAura();
+    this.isSkySwinging = false;
+    this.isLampZipping = false;
+    this.perchedLamp = null;
+    this.webRope.visible = false;
+    this.setVehicle('foot');
+
+    if (cityName === 'grove') {
+      this.px = 0;
+      this.py = 0;
+      this.pz = 68;
+      this.wifeX = -3.8;
+      this.wifeZ = 64.8;
+      this.callbacks.onEventToast?.('Teleport ke Kota 1: Grove Street & Store');
+    } else if (cityName === 'la') {
+      this.px = -120;
+      this.py = 0;
+      this.pz = -110;
+      this.wifeX = -123;
+      this.wifeZ = -114;
+      this.callbacks.onEventToast?.('Teleport ke Kota 2: Los Angeles Downtown (Skyscraper Angel)');
+    } else if (cityName === 'miami') {
+      this.px = 185;
+      this.py = 0;
+      this.pz = 130;
+      this.wifeX = 182;
+      this.wifeZ = 126;
+      this.callbacks.onEventToast?.('Teleport ke Kota 3: City Miami Beach & Airport');
+    } else if (cityName === 'spongebob') {
+      this.px = 0;
+      this.py = 0;
+      this.pz = -275;
+      this.wifeX = -3;
+      this.wifeZ = -278;
+      this.callbacks.onEventToast?.('Teleport ke Kota 4: Spongebob Bikini Bottom Undersea!');
+    }
+    this.yaw = Math.PI;
+    this.emitHud();
+  }
+
   public skipCutscene() {
     if (this.cutscenePhase === 'done') return;
     audioEngine.stopDubbing();
@@ -958,14 +1122,29 @@ export class OpenWorldCityEngine {
     this.py = 0;
     this.pz = 66;
     this.yaw = Math.PI;
+    this.wifeX = -3.8;
+    this.wifeZ = 64.8;
     this.updateMissionBeacon();
-    this.emitHud();
+    if (this.missionStep === 0) {
+      this.showStoryDialog(
+        'misi1_start',
+        'Sari (Istri Arie)',
+        'Istri Arie • Grove Street',
+        '#EC4899',
+        'Sayang, kamu beneran jadi Spiderme! Jalanan masih tenang, yuk ke Toko Baju dulu pilih kostum terbaikmu!',
+        'SR'
+      );
+    } else {
+      this.emitHud();
+    }
   }
 
   public replayCutscene() {
     audioEngine.stopDubbing();
     this.spokenStages.clear();
     this.hideCutsceneProps();
+    this.storyDialog = null;
+    this.endingMoviePhase = 'idle';
     this.cutscenePhase = 'walk_buy';
     this.cutsceneTime = 0;
     this.isSkySwinging = false;
@@ -980,7 +1159,9 @@ export class OpenWorldCityEngine {
     this.py = 0;
     this.pz = 70;
     this.yaw = Math.PI / 2;
-    this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store, beli Burger sama Cola!');
+    this.wifeX = -2.2;
+    this.wifeZ = 64.5;
+    this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store bareng istrinya Sari, beli Burger & Cola!');
     this.emitHud();
   }
 
@@ -991,6 +1172,7 @@ export class OpenWorldCityEngine {
     this.isVenomMode = characterId === 'venom';
     this.skillMaxCooldown = HERO_SKILLS[characterId].cooldownSec;
     this.skillCooldown = 0;
+    this.recomputeHeroPowerFromUpgrade();
     const parent = this.charRig.root.parent || this.playerRoot;
     parent.remove(this.charRig.root);
     this.charRig = buildCharacterRig(characterId, skinId);
@@ -1047,7 +1229,7 @@ export class OpenWorldCityEngine {
     return best;
   }
 
-  // Mechanic 1: TERBANG (Pendulum Sky Web-Swing forward across city & buildings)
+  // Mechanic 1: TERBANG (Unique per-hero flight power — NOT Spiderme web-swing for other heroes!)
   public triggerSkyWebSwing() {
     if (this.cutscenePhase !== 'done') return;
     if (this.vehicle !== 'foot') {
@@ -1055,10 +1237,10 @@ export class OpenWorldCityEngine {
     }
     audioEngine.unlock();
 
-    // Cancel any tall-lamp zip/perch first so the two mechanics stay distinct
     this.isLampZipping = false;
     this.perchedLamp = null;
 
+    const flight = HERO_FLIGHT_SKILLS[this.activeCharId];
     const dirX = Math.sin(this.yaw);
     const dirZ = Math.cos(this.yaw);
     this.skySwingAnchor = {
@@ -1068,19 +1250,89 @@ export class OpenWorldCityEngine {
     };
     this.isSkySwinging = true;
     this.skySwingTimer = 0;
-    this.glideVx = dirX * 24;
-    this.glideVz = dirZ * 24;
+    this.skySwingDuration = flight.durationSec;
+    this.flightFxTimer = 0;
+    this.flightSlamOnLand = flight.style === 'titan_leap';
+    this.glideVx = dirX * flight.horizSpeed;
+    this.glideVz = dirZ * flight.horizSpeed;
     this.grounded = false;
     this.danceTimer = 0;
-    this.vy = 11.5;
-    (this.webRope.material as THREE.MeshBasicMaterial).color.set('#F8FAFC');
+    this.vy = flight.launchVy;
+    this.webRope.visible = flight.style === 'web_swing';
+    if (flight.style === 'web_swing') {
+      (this.webRope.material as THREE.MeshBasicMaterial).color.set('#F8FAFC');
+    }
+
+    // Immediate signature takeoff VFX per character!
+    if (flight.style === 'titan_leap') {
+      this.spawnAsphaltCrackImpact(this.px, this.pz, 1.05);
+      this.spawnHitRing(this.px, this.py + 0.35, this.pz, flight.colorHex);
+      this.cameraShake = Math.max(this.cameraShake, 0.32);
+    } else if (flight.style === 'mystic_levitate' || flight.style === 'photon_flight' || flight.style === 'cosmic_surf') {
+      const mandala = buildSkillMandalaMesh();
+      mandala.position.set(this.px, this.py + 0.35, this.pz);
+      mandala.scale.setScalar(flight.style === 'cosmic_surf' ? 1.05 : 0.85);
+      this.scene.add(mandala);
+      this.skillEffects.push({
+        kind: 'mandala',
+        mesh: mandala,
+        x: mandala.position.x,
+        y: mandala.position.y,
+        z: mandala.position.z,
+        dirX,
+        dirZ,
+        life: 0.75,
+        maxLife: 0.75,
+        isPlayer: true,
+        dmg: 0,
+      });
+    } else if (flight.style === 'thunder_flight') {
+      const bolt = buildSkillLightningMesh();
+      bolt.position.set(this.px, this.py + 0.2, this.pz);
+      bolt.scale.setScalar(0.75);
+      this.scene.add(bolt);
+      this.skillEffects.push({
+        kind: 'lightning',
+        mesh: bolt,
+        x: bolt.position.x,
+        y: bolt.position.y,
+        z: bolt.position.z,
+        dirX,
+        dirZ,
+        life: 0.42,
+        maxLife: 0.42,
+        isPlayer: true,
+        dmg: 0,
+      });
+    } else if (flight.style === 'shield_glide' || flight.style === 'wing_flight') {
+      const shield = buildSkillShieldDiscMesh();
+      shield.position.set(this.px, this.py + 0.5, this.pz);
+      this.scene.add(shield);
+      this.skillEffects.push({
+        kind: 'dome',
+        mesh: shield,
+        x: shield.position.x,
+        y: shield.position.y,
+        z: shield.position.z,
+        dirX,
+        dirZ,
+        life: 0.55,
+        maxLife: 0.55,
+        isPlayer: true,
+        dmg: 0,
+      });
+    } else {
+      this.spawnHitRing(this.px, this.py + 0.65, this.pz, flight.colorHex);
+    }
+
     this.usedSkyOrLamp = true;
     this.checkPatrolMissionDone();
-    audioEngine.playWebSwing();
+    audioEngine.playHeroFlight(this.activeCharId);
+    this.callbacks.onEventToast?.(`${flight.name}!`);
     this.emitHud();
   }
 
-  // Mechanic 2: LAMPU (Taut grapple zip straight onto top of nearest tall street lamp!)
+  // Mechanic 2: LAMPU (Hero-specific grapple/boost onto nearest tall street lamp!)
   public triggerLampZip() {
     if (this.cutscenePhase !== 'done') return;
     if (this.vehicle !== 'foot') {
@@ -1089,6 +1341,7 @@ export class OpenWorldCityEngine {
     audioEngine.unlock();
 
     this.isSkySwinging = false;
+    this.flightSlamOnLand = false;
     this.glideVx = 0;
     this.glideVz = 0;
 
@@ -1109,6 +1362,7 @@ export class OpenWorldCityEngine {
       return;
     }
 
+    const flight = HERO_FLIGHT_SKILLS[this.activeCharId];
     this.lampAnchorTarget = { x: best.x, y: 15.65, z: best.z };
     this.isLampZipping = true;
     this.lampZipTimer = 0;
@@ -1116,8 +1370,16 @@ export class OpenWorldCityEngine {
     this.danceTimer = 0;
     this.vy = 0;
     this.usedSkyOrLamp = true;
-    (this.webRope.material as THREE.MeshBasicMaterial).color.set('#FDE047');
-    audioEngine.playWebSwing();
+    const usesRope = this.activeCharId === 'spider' || this.activeCharId === 'venom';
+    this.webRope.visible = usesRope;
+    if (usesRope) {
+      (this.webRope.material as THREE.MeshBasicMaterial).color.set(
+        this.activeCharId === 'venom' ? '#A855F7' : '#FDE047'
+      );
+    } else {
+      this.spawnHitRing(this.px, this.py + 0.5, this.pz, flight.colorHex);
+    }
+    audioEngine.playHeroFlight(this.activeCharId);
     this.emitHud();
   }
 
@@ -1142,15 +1404,31 @@ export class OpenWorldCityEngine {
       this.callbacks.onEventToast?.('Komandan Ninja Kalah (+400 Koin)! Maju lawan BOS MASTER NAGA!');
       audioEngine.playDragonRoar();
       this.updateMissionBeacon();
+      this.showStoryDialog(
+        'misi6_start',
+        'Sari & Tim Hero',
+        'Grove Street • Misi Terakhir',
+        '#EF4444',
+        'Tinggal Bos Master Naga di Arena Naga! Kalahkan dia untuk kedamaian kota—aku & semua pahlawan di belakangmu!',
+        'SR'
+      );
     }
   }
 
-  private damageNinja(nj: NinjaEnemy, dmg: number) {
-    if (nj.defeated) return;
+  private damageNinja(nj: NinjaEnemy, rawDmg: number) {
+    if (nj.defeated || !nj.rig.root.visible) return;
+    const dmg = Math.max(1, Math.round(rawDmg));
     nj.hp = Math.max(0, nj.hp - dmg);
     nj.hitFlashTimer = 0.28;
     audioEngine.playHit();
     this.combatRedFlash = Math.max(this.combatRedFlash, 0.78);
+    this.lastHitInfo = {
+      target: nj.isCommander ? 'Komandan Ninja' : 'Ninja Kota',
+      dmg,
+      hp: nj.hp,
+      maxHp: nj.maxHp,
+    };
+    this.lastHitTimer = 2.6;
     this.spawnHitRing(nj.x, 1.45, nj.z, nj.isCommander ? '#F59E0B' : '#EF4444');
     this.panicPedestriansNear(nj.x, nj.z, 22);
 
@@ -1158,7 +1436,6 @@ export class OpenWorldCityEngine {
       nj.defeated = true;
       nj.rig.root.visible = false;
       nj.respawnTimer = nj.isCommander ? 35 : 18;
-      this.heroPower += nj.isCommander ? 15 : 5;
       if (nj.isCommander) {
         this.commanderDefeated = true;
         this.callbacks.onCoinEarned(300, 180);
@@ -1174,6 +1451,14 @@ export class OpenWorldCityEngine {
           this.callbacks.onCoinEarned(250, 150);
           this.callbacks.onEventToast?.('Geng Ninja Dikalahkan (+250 Koin)! Lanjut ke ARCADE MAHJONG!');
           this.updateMissionBeacon();
+          this.showStoryDialog(
+            'misi4_start',
+            'Sari (Istri Arie)',
+            'Istri Arie • Grove Street',
+            '#EC4899',
+            'Hebat suamiku! Jalanan lebih aman sekarang. Istirahat & main Slot Mahjong Naga di Arcade dulu ya!',
+            'SR'
+          );
         } else {
           this.callbacks.onEventToast?.(
             `Ninja Kalah! (${Math.min(this.ninjasDefeated, this.ninjasTarget)}/${this.ninjasTarget})`
@@ -1199,7 +1484,7 @@ export class OpenWorldCityEngine {
     // Auto-face nearest enemy/dummy/dragon within 7.5m for smooth combat feel
     let bestTarget: { x: number; z: number; dist: number } | null = null;
     for (const nj of this.ninjaEnemies) {
-      if (nj.defeated) continue;
+      if (nj.defeated || !nj.rig.root.visible) continue;
       const d = Math.hypot(nj.x - this.px, nj.z - this.pz);
       if (d < 7.5 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: nj.x, z: nj.z, dist: d };
     }
@@ -1226,7 +1511,9 @@ export class OpenWorldCityEngine {
       this.pz = lunge.z;
     }
 
-    const baseDmg = this.isVenomMode ? this.heroPower * 2.2 : this.isSpiderMode ? this.heroPower * 1.8 : this.heroPower * 1.25;
+    const baseDmg = Math.round(
+      this.heroPower * (this.meleeComboStep === 2 ? 1.15 : 1.0)
+    );
     const hitX = this.px + Math.sin(this.yaw) * 1.8;
     const hitZ = this.pz + Math.cos(this.yaw) * 1.8;
     this.combatRedFlash = Math.max(this.combatRedFlash, 0.32);
@@ -1234,7 +1521,7 @@ export class OpenWorldCityEngine {
 
     let hitSomething = false;
     for (const nj of this.ninjaEnemies) {
-      if (!nj.defeated && Math.hypot(nj.x - hitX, nj.z - hitZ) < 4.2) {
+      if (!nj.defeated && nj.rig.root.visible && Math.hypot(nj.x - hitX, nj.z - hitZ) < 4.2) {
         this.damageNinja(nj, baseDmg);
         hitSomething = true;
       }
@@ -1243,8 +1530,7 @@ export class OpenWorldCityEngine {
       if (Math.hypot(dm.x - hitX, dm.z - hitZ) < 3.6) {
         dm.wobble = 1;
         this.trainingHits += 1;
-        this.heroPower += 6;
-        if (this.trainingHits % 3 === 0) this.heroLevel += 1;
+        this.recomputeHeroPowerFromUpgrade();
         audioEngine.playHit();
         this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
         this.spawnHitRing(dm.x, 1.5, dm.z, '#EF4444');
@@ -1254,27 +1540,21 @@ export class OpenWorldCityEngine {
           this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
           audioEngine.playReward();
           this.updateMissionBeacon();
+          this.showStoryDialog(
+            'misi3_start',
+            'Cten Amarta',
+            'Komandan Sekutu Hero',
+            '#38BDF8',
+            'Geng Ninja mulai turun ke jalan! Sari aman di Grove Street—Arie & semua hero, ayo kalahkan 5 Ninja!',
+            'CA'
+          );
         }
         hitSomething = true;
       }
     }
     if (!this.bossDefeated && Math.hypot(this.dragonX - hitX, this.dragonZ - hitZ) < 7.2) {
-      this.bossHp = Math.max(0, this.bossHp - baseDmg);
-      audioEngine.playHit();
-      this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
-      this.spawnHitRing(this.dragonX, 2.2, this.dragonZ, '#F87171');
+      this.damageBossBySkill(baseDmg, this.dragonX, 2.2, this.dragonZ);
       hitSomething = true;
-      if (this.bossHp <= 0) {
-        this.bossDefeated = true;
-        this.dragonRig.group.visible = false;
-        audioEngine.playLevelClear();
-        this.callbacks.onCoinEarned(1000, 500);
-        this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
-        if (this.missionStep === 5) {
-          this.missionStep = 6;
-          this.updateMissionBeacon();
-        }
-      }
     }
 
     if (!hitSomething) {
@@ -1301,7 +1581,14 @@ export class OpenWorldCityEngine {
       this.callbacks.onEventToast?.('Misi Toko Selesai (+150 Koin)! Ikuti panah ke Dojo Latihan!');
       audioEngine.playReward();
       this.updateMissionBeacon();
-      this.emitHud();
+      this.showStoryDialog(
+        'misi2_start',
+        'Arie (Spiderme)',
+        'Pahlawan Kota',
+        '#EF4444',
+        'Keren kostumnya, Sari! Sekarang aku tes kekuatan jaring & jurus hero baru di Dojo Latihan!',
+        'AR'
+      );
     }
   }
 
@@ -1312,7 +1599,14 @@ export class OpenWorldCityEngine {
       this.callbacks.onEventToast?.('Misi Arcade Selesai (+200 Koin)! Kalahkan Komandan Ninja & Coba Lampu/Terbang!');
       audioEngine.playReward();
       this.updateMissionBeacon();
-      this.emitHud();
+      this.showStoryDialog(
+        'misi5_start',
+        'Ironion',
+        'Armor Reaktor • Sekutu',
+        '#FACC15',
+        'Waspada! Komandan Ninja muncul di Plaza Pusat! Gunakan skil Terbang & Lampu untuk mengejarnya!',
+        'IR'
+      );
     }
   }
 
@@ -1374,7 +1668,7 @@ export class OpenWorldCityEngine {
     knockMode: 'pull' | 'push' | 'none' = 'none'
   ) {
     for (const nj of this.ninjaEnemies) {
-      if (nj.defeated) continue;
+      if (nj.defeated || !nj.rig.root.visible) continue;
       const dx = nj.x - cx;
       const dz = nj.z - cz;
       const d = Math.hypot(dx, dz);
@@ -1393,8 +1687,7 @@ export class OpenWorldCityEngine {
         if (Math.hypot(dm.x - cx, dm.z - cz) <= radius) {
           dm.wobble = 1;
           this.trainingHits += 1;
-          this.heroPower += 8;
-          if (this.trainingHits % 3 === 0) this.heroLevel += 1;
+          this.recomputeHeroPowerFromUpgrade();
           this.spawnHitRing(dm.x, 1.5, dm.z, '#FACC15');
           this.callbacks.onCoinEarned(35, 30);
           if (this.missionStep === 1 && this.trainingHits >= 3) {
@@ -1402,48 +1695,52 @@ export class OpenWorldCityEngine {
             this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
             audioEngine.playReward();
             this.updateMissionBeacon();
+            this.showStoryDialog(
+              'misi3_start',
+              'Cten Amarta',
+              'Komandan Sekutu Hero',
+              '#38BDF8',
+              'Geng Ninja mulai turun ke jalan! Sari aman di Grove Street—Arie & semua hero, ayo kalahkan 5 Ninja!',
+              'CA'
+            );
           }
         }
       }
       if (!this.bossDefeated && Math.hypot(this.dragonX - cx, this.dragonZ - cz) <= radius + 4.5) {
-        this.bossHp = Math.max(0, this.bossHp - dmg);
-        this.spawnHitRing(this.dragonX, 2.2, this.dragonZ, '#F87171');
-        if (this.bossHp <= 0) {
-          this.bossDefeated = true;
-          this.dragonRig.group.visible = false;
-          audioEngine.playLevelClear();
-          this.callbacks.onCoinEarned(1000, 500);
-          this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
-          if (this.missionStep === 5) {
-            this.missionStep = 6;
-            this.updateMissionBeacon();
-          }
-        }
+        this.damageBossBySkill(dmg, this.dragonX, 2.2, this.dragonZ);
       }
     }
   }
 
-  private damageBossBySkill(dmg: number, hitX: number, hitY: number, hitZ: number) {
+  private damageBossBySkill(rawDmg: number, hitX: number, hitY: number, hitZ: number) {
     if (this.bossDefeated) return;
+    const dmg = Math.max(1, Math.round(rawDmg));
     this.bossHp = Math.max(0, this.bossHp - dmg);
     audioEngine.playHit();
     this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
+    this.lastHitInfo = {
+      target: 'Master Naga Roblox',
+      dmg,
+      hp: this.bossHp,
+      maxHp: this.bossMaxHp,
+    };
+    this.lastHitTimer = 2.6;
     this.spawnHitRing(hitX, hitY, hitZ, '#FACC15');
     if (this.bossHp <= 0) {
       this.bossDefeated = true;
       this.dragonRig.group.visible = false;
-      audioEngine.playLevelClear();
       this.callbacks.onCoinEarned(1000, 500);
-      this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
-      if (this.missionStep === 5) {
+      this.callbacks.onEventToast?.('VICTORY! Master Naga (1200 HP) Kalah! +1.000 Koin & +500 XP!');
+      if (this.missionStep <= 5) {
         this.missionStep = 6;
         this.updateMissionBeacon();
       }
+      this.triggerEndingMovie();
     }
   }
 
   public triggerHeroSkill() {
-    if (this.cutscenePhase !== 'done' || this.skillCooldown > 0) return;
+    if (this.cutscenePhase !== 'done' || this.endingMoviePhase === 'playing' || this.skillCooldown > 0) return;
     if (this.vehicle !== 'foot') {
       this.setVehicle('foot');
     }
@@ -1452,13 +1749,13 @@ export class OpenWorldCityEngine {
     this.skillMaxCooldown = skillMeta.cooldownSec;
     this.skillCooldown = skillMeta.cooldownSec;
     this.skillAnimTimer = 0.48;
-    this.skillAnimClip = this.activeCharId === 'runner' ? 'HeroSlam' : 'SkillCast';
+    this.skillAnimClip = this.activeCharId === 'runner' || this.activeCharId === 'groot' || this.activeCharId === 'drax' ? 'HeroSlam' : 'SkillCast';
     this.danceTimer = 0;
 
     // Auto-face nearest enemy/boss/dummy within 16m
     let bestTarget: { x: number; z: number; dist: number } | null = null;
     for (const nj of this.ninjaEnemies) {
-      if (nj.defeated) continue;
+      if (nj.defeated || !nj.rig.root.visible) continue;
       const d = Math.hypot(nj.x - this.px, nj.z - this.pz);
       if (d < 16 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: nj.x, z: nj.z, dist: d };
     }
@@ -1473,13 +1770,14 @@ export class OpenWorldCityEngine {
     audioEngine.playHeroSkill(this.activeCharId);
     this.combatRedFlash = Math.max(this.combatRedFlash, 0.55);
     this.panicPedestriansNear(this.px, this.pz, 24);
-    this.callbacks.onEventToast?.(`SKILL: ${skillMeta.name}!`);
+    const skillDmg = Math.round(this.heroPower * 1.45);
+    this.callbacks.onEventToast?.(`SKILL: ${skillMeta.name} (${skillDmg} DMG)!`);
 
     this.castHeroSkillForActor(
       this.activeCharId,
       () => ({ x: this.px, y: this.py, z: this.pz }),
       this.yaw,
-      this.heroPower * 2.35,
+      skillDmg,
       true
     );
     this.emitHud();
@@ -1830,6 +2128,202 @@ export class OpenWorldCityEngine {
         this.applySkillAoE(origin.x, origin.z, 9.5, dmg * 0.85, isPlayer, 'push');
         break;
       }
+      case 'vision':
+      case 'warmachine':
+      case 'rocket': {
+        const beamCol = charId === 'vision' ? '#FBBF24' : charId === 'warmachine' ? '#F97316' : '#FB923C';
+        const beamGroup = new THREE.Group();
+        const beamLen = 24;
+        const outerBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.62, beamLen, 12),
+          new THREE.MeshBasicMaterial({ color: beamCol, transparent: true, opacity: 0.78 })
+        );
+        outerBeam.rotation.x = Math.PI / 2;
+        outerBeam.position.z = beamLen * 0.5;
+        const innerBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.24, beamLen, 10),
+          new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
+        );
+        innerBeam.rotation.x = Math.PI / 2;
+        innerBeam.position.z = beamLen * 0.5;
+        beamGroup.add(outerBeam, innerBeam);
+        beamGroup.position.set(origin.x + dirX * 0.8, origin.y + 1.45, origin.z + dirZ * 0.8);
+        beamGroup.rotation.y = yaw;
+        this.scene.add(beamGroup);
+        this.skillEffects.push({
+          kind: 'beam',
+          mesh: beamGroup,
+          x: beamGroup.position.x,
+          y: beamGroup.position.y,
+          z: beamGroup.position.z,
+          dirX,
+          dirZ,
+          life: 0.54,
+          maxLife: 0.54,
+          isPlayer,
+          dmg,
+        });
+        for (let step = 2; step <= beamLen; step += 3.5) {
+          this.applySkillAoE(origin.x + dirX * step, origin.z + dirZ * step, 3.6, dmg * 0.85, isPlayer, 'push');
+        }
+        this.spawnHitRing(origin.x + dirX * 1.4, origin.y + 1.4, origin.z + dirZ * 1.4, beamCol);
+        break;
+      }
+      case 'hawkeye':
+      case 'wasp':
+      case 'starlord': {
+        const boltColor = charId === 'hawkeye' ? '#A855F7' : charId === 'wasp' ? '#FACC15' : '#38BDF8';
+        for (let k = -2; k <= 2; k += 1) {
+          const ang = yaw + k * 0.2;
+          const orb = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.32, 0),
+            new THREE.MeshBasicMaterial({ color: boltColor })
+          );
+          const sx = origin.x + dirX * 1.1;
+          const sy = origin.y + 1.4;
+          const sz = origin.z + dirZ * 1.1;
+          orb.position.set(sx, sy, sz);
+          this.scene.add(orb);
+          this.projectiles.push({
+            mesh: orb,
+            x: sx,
+            y: sy,
+            z: sz,
+            vx: Math.sin(ang) * 38,
+            vy: 0,
+            vz: Math.cos(ang) * 38,
+            life: 1.1,
+            fromBoss: false,
+          });
+        }
+        if (charId === 'starlord' && isPlayer) this.heroSpeedBuffTimer = 3.8;
+        this.spawnHitRing(origin.x + dirX * 1.5, origin.y + 1.35, origin.z + dirZ * 1.5, boltColor);
+        this.applySkillAoE(origin.x + dirX * 4, origin.z + dirZ * 4, 8.5, dmg * 0.75, isPlayer, 'push');
+        break;
+      }
+      case 'antman':
+      case 'widow':
+      case 'scarlet':
+      case 'captainm':
+      case 'silversurf': {
+        const domeCol = HERO_SKILLS[charId].colorHex;
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(2.0, 16, 12),
+          new THREE.MeshBasicMaterial({ color: domeCol, transparent: true, opacity: 0.65 })
+        );
+        dome.position.set(origin.x, origin.y + 1.0, origin.z);
+        this.scene.add(dome);
+        this.skillEffects.push({
+          kind: 'dome',
+          mesh: dome,
+          x: origin.x,
+          y: origin.y + 1.0,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.62,
+          maxLife: 0.62,
+          isPlayer,
+          dmg,
+        });
+        if (charId === 'scarlet' && isPlayer) {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 20);
+        }
+        if ((charId === 'captainm' || charId === 'silversurf') && isPlayer) {
+          this.heroSpeedBuffTimer = 4.0;
+        }
+        this.spawnHitRing(origin.x, origin.y + 0.5, origin.z, domeCol);
+        this.applySkillAoE(origin.x, origin.z, 13.5, dmg * 1.1, isPlayer, 'push');
+        break;
+      }
+      case 'falcon':
+      case 'moonknight':
+      case 'shangchi': {
+        const disc = buildSkillShieldDiscMesh();
+        disc.position.set(origin.x + dirX * 1.4, origin.y + 1.35, origin.z + dirZ * 1.4);
+        this.scene.add(disc);
+        this.skillEffects.push({
+          kind: 'boomerang',
+          mesh: disc,
+          x: disc.position.x,
+          y: disc.position.y,
+          z: disc.position.z,
+          dirX,
+          dirZ,
+          life: 1.05,
+          maxLife: 1.05,
+          speed: 35,
+          hitSet: new Set(),
+          ownerPos: getOrigin,
+          isPlayer,
+          dmg,
+        });
+        this.spawnHitRing(origin.x, origin.y + 0.9, origin.z, HERO_SKILLS[charId].colorHex);
+        break;
+      }
+      case 'winter':
+      case 'drax':
+      case 'gamora':
+      case 'wolverine':
+      case 'deadpool': {
+        const slashCol = HERO_SKILLS[charId].colorHex;
+        const slashGroup = new THREE.Group();
+        const slashMat = new THREE.MeshBasicMaterial({ color: slashCol, side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+        const arc1 = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.14, 8, 20, Math.PI * 0.85), slashMat);
+        arc1.rotation.set(Math.PI / 2, 0.35, -Math.PI * 0.42);
+        const arc2 = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.12, 8, 20, Math.PI * 0.85), slashMat);
+        arc2.rotation.set(Math.PI / 2, -0.35, -Math.PI * 0.42);
+        slashGroup.add(arc1, arc2);
+        slashGroup.position.set(origin.x + dirX * 1.6, origin.y + 1.3, origin.z + dirZ * 1.6);
+        slashGroup.rotation.y = yaw;
+        this.scene.add(slashGroup);
+        this.skillEffects.push({
+          kind: 'slash',
+          mesh: slashGroup,
+          x: slashGroup.position.x,
+          y: slashGroup.position.y,
+          z: slashGroup.position.z,
+          dirX,
+          dirZ,
+          life: 0.54,
+          maxLife: 0.54,
+          speed: 26,
+          hitSet: new Set(),
+          isPlayer,
+          dmg,
+        });
+        if ((charId === 'wolverine' || charId === 'deadpool') && isPlayer) {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 18);
+        }
+        this.spawnHitRing(origin.x + dirX * 1.5, origin.y + 1.1, origin.z + dirZ * 1.5, slashCol);
+        this.applySkillAoE(origin.x + dirX * 2.5, origin.z + dirZ * 2.5, 11.0, dmg, isPlayer, 'push');
+        break;
+      }
+      case 'groot': {
+        const spikes = buildSkillSpikesMesh('#78350F', '#22C55E');
+        spikes.position.set(origin.x, origin.y, origin.z);
+        spikes.scale.set(1, 0.15, 1);
+        this.scene.add(spikes);
+        this.skillEffects.push({
+          kind: 'spikes',
+          mesh: spikes,
+          x: origin.x,
+          y: origin.y,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.9,
+          maxLife: 0.9,
+          isPlayer,
+          dmg,
+        });
+        if (isPlayer) {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 24);
+        }
+        this.spawnHitRing(origin.x, origin.y + 0.6, origin.z, '#22C55E');
+        this.applySkillAoE(origin.x, origin.z, 12.0, dmg, isPlayer, 'push');
+        break;
+      }
     }
   }
 
@@ -1849,7 +2343,7 @@ export class OpenWorldCityEngine {
       };
     }
     if (this.missionStep === 2) {
-      const aliveNinja = this.ninjaEnemies.find((n) => !n.defeated && !n.isCommander);
+      const aliveNinja = this.ninjaEnemies.find((n) => !n.defeated && n.rig.root.visible && !n.isCommander);
       return {
         title: `Misi 3: Geng Ninja (${Math.min(this.ninjasDefeated, this.ninjasTarget)}/${this.ninjasTarget})`,
         hint: 'Kalahkan 5 Ninja Kota pakai Pukul/Jaring!',
@@ -1996,15 +2490,15 @@ export class OpenWorldCityEngine {
       new THREE.MeshStandardMaterial({ map: towerTealTex, roughness: 0.4, metalness: 0.25 }),
     ];
 
-    // Base lush island landmass (720 x 720)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(720, 720), grassMat);
+    // Base lush island landmass (WIDER 1160 x 1160 City Map!)
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1160, 1160), grassMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.05;
+    ground.position.set(50, -0.05, 0);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
     // 1. SANTA MARIA BEACH, ANIMATED OCEAN WAVES, PULAU MERCUSUAR & JEMBATAN PANTAI!
-    const beach = new THREE.Mesh(new THREE.PlaneGeometry(54, 720), sandMat);
+    const beach = new THREE.Mesh(new THREE.PlaneGeometry(54, 1160), sandMat);
     beach.rotation.x = -Math.PI / 2;
     beach.position.set(-118, 0.02, 0);
     beach.receiveShadow = true;
@@ -2028,9 +2522,9 @@ export class OpenWorldCityEngine {
                           + cos(transformed.y * 0.11 + uWaveTime * 1.7) * 0.26;`
         );
     };
-    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(310, 740, 84, 110), this.oceanMat);
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(360, 1160, 84, 120), this.oceanMat);
     ocean.rotation.x = -Math.PI / 2;
-    ocean.position.set(-295, -0.35, 0);
+    ocean.position.set(-324, -0.35, 0);
     this.scene.add(ocean);
 
     // North-South Urban Canal at x = -82 (with walkable/drivable City Canal Bridges!)
@@ -2084,22 +2578,32 @@ export class OpenWorldCityEngine {
       this.scene.add(p);
     });
 
-    // 2. WIDE CITY ROAD GRID
-    const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 460), roadMat);
+    // 2. WIDER CITY ROAD GRID & OUTER RING LOOP
+    const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 660), roadMat);
     nsRoad.rotation.x = -Math.PI / 2;
     nsRoad.position.set(0, 0.04, -10);
     nsRoad.receiveShadow = true;
     this.scene.add(nsRoad);
 
-    const nsWest = new THREE.Mesh(new THREE.PlaneGeometry(14, 380), roadMat);
+    const nsWest = new THREE.Mesh(new THREE.PlaneGeometry(14, 580), roadMat);
     nsWest.rotation.x = -Math.PI / 2;
     nsWest.position.set(-56, 0.04, -10);
     this.scene.add(nsWest);
 
-    [-65, 0, 55].forEach((rz) => {
-      const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(310, 14), plainRoadMat);
+    const nsEastOuter = new THREE.Mesh(new THREE.PlaneGeometry(14, 560), roadMat);
+    nsEastOuter.rotation.x = -Math.PI / 2;
+    nsEastOuter.position.set(118, 0.04, -10);
+    this.scene.add(nsEastOuter);
+
+    const nsFarEast = new THREE.Mesh(new THREE.PlaneGeometry(14, 520), roadMat);
+    nsFarEast.rotation.x = -Math.PI / 2;
+    nsFarEast.position.set(240, 0.04, -10);
+    this.scene.add(nsFarEast);
+
+    [-145, -65, 0, 55, 145].forEach((rz) => {
+      const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(460, 14), plainRoadMat);
       ewRoad.rotation.x = -Math.PI / 2;
-      ewRoad.position.set(35, 0.05, rz);
+      ewRoad.position.set(95, 0.05, rz);
       ewRoad.receiveShadow = true;
       this.scene.add(ewRoad);
     });
@@ -2197,7 +2701,7 @@ export class OpenWorldCityEngine {
     this.scene.add(arenaRim);
     this.addLandmarkSign(LANDMARKS.arena.x, 17, LANDMARKS.arena.z - 20, bossTex, 0);
 
-    // 5. DOWNTOWN SKYSCRAPERS
+    // 5. EXPANDED DOWNTOWN & OUTER SKYSCRAPERS + NORTH PARK + SOUTH HARBOR
     const towerSpecs: Array<[number, number, number, number, number]> = [
       [-36, -38, 18, 46, 18],
       [-38, -106, 20, 62, 20],
@@ -2205,14 +2709,22 @@ export class OpenWorldCityEngine {
       [42, -106, 22, 72, 22],
       [-38, 22, 14, 28, 16],
       [34, 20, 18, 32, 18],
-      [0, -152, 34, 82, 22],
-      [-52, -150, 18, 44, 18],
-      [60, -150, 20, 38, 20],
-      [64, -195, 22, 58, 22],
-      [-34, -195, 22, 52, 22],
+      [0, -172, 34, 82, 22],
+      [-52, -170, 18, 44, 18],
+      [60, -170, 20, 38, 20],
+      [64, -225, 22, 58, 22],
+      [-34, -225, 22, 52, 22],
+      [88, -95, 22, 64, 22],
+      [90, -25, 20, 48, 20],
+      [150, -32, 22, 56, 22],
+      [152, -195, 24, 68, 22],
+      [272, -65, 22, 52, 22],
+      [274, 20, 22, 46, 22],
+      [-38, 185, 20, 34, 20],
+      [44, 185, 24, 42, 20],
     ];
     towerSpecs.forEach(([bx, bz, bw, bh, bd], i) => {
-      this.addBuilding(bx, bz, bw, bh, bd, towerMats[i % towerMats.length], '#1E293B', i < 4 || i === 6);
+      this.addBuilding(bx, bz, bw, bh, bd, towerMats[i % towerMats.length], '#1E293B', i < 4 || i === 6 || i > 12);
     });
 
     // Central Downtown Fountain Plaza
@@ -2226,43 +2738,50 @@ export class OpenWorldCityEngine {
     fountain.position.set(16, 0.6, -32);
     this.scene.add(fountain);
 
-    // 6. BANDARA / AIRPORT RUNWAY
-    const runway = new THREE.Mesh(new THREE.PlaneGeometry(34, 175), plainRoadMat);
+    // Taman Kota Utara (Northern Green Park)
+    const northPark = new THREE.Mesh(new THREE.BoxGeometry(46, 0.25, 42), grassMat);
+    northPark.position.set(0, 0.05, -245);
+    this.scene.add(northPark);
+
+    // 6. EXPANDED BANDARA / AIRPORT RUNWAY EAST-SOUTH
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(38, 220), plainRoadMat);
     runway.rotation.x = -Math.PI / 2;
-    runway.position.set(145, 0.06, 98);
+    runway.position.set(185, 0.06, 130);
     runway.receiveShadow = true;
     this.scene.add(runway);
-    for (let rz = 22; rz <= 172; rz += 18) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 8.5), new THREE.MeshBasicMaterial({ color: '#F8FAFC' }));
+    for (let rz = 30; rz <= 230; rz += 20) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 9.5), new THREE.MeshBasicMaterial({ color: '#F8FAFC' }));
       dash.rotation.x = -Math.PI / 2;
-      dash.position.set(145, 0.08, rz);
+      dash.position.set(185, 0.08, rz);
       this.scene.add(dash);
     }
-    this.addBuilding(186, 78, 20, 11, 28, new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.6 }), '#475569');
-    this.addBuilding(184, 128, 10, 30, 10, new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.5 }), '#0284C7', true);
+    this.addBuilding(228, 95, 22, 12, 32, new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.6 }), '#475569');
+    this.addBuilding(226, 152, 11, 34, 11, new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.5 }), '#0284C7', true);
 
     // 7. PERBUKITAN HIJAU, SAWAH, WIND-SWAYING 3D GRASS & SIGN "KOTA 3D"
-    const hill1 = new THREE.Mesh(new THREE.ConeGeometry(54, 38, 8), new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.9 }));
-    hill1.position.set(168, 14, -145);
-    this.scene.add(hill1);
+    const hill1 = new THREE.Mesh(new THREE.ConeGeometry(68, 46, 8), new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.9 }));
+    hill1.position.set(275, 16, -185);
+    const hill2 = new THREE.Mesh(new THREE.ConeGeometry(58, 38, 8), new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.9 }));
+    hill2.position.set(285, 14, 140);
+    this.scene.add(hill1, hill2);
 
     const signPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 14),
       new THREE.MeshBasicMaterial({ map: signTex, transparent: true, side: THREE.DoubleSide })
     );
-    signPlane.position.set(152, 26, -96);
+    signPlane.position.set(245, 28, -138);
     signPlane.rotation.y = -0.35;
     this.scene.add(signPlane);
 
-    for (let sx = 86; sx <= 190; sx += 26) {
+    for (let sx = 86; sx <= 220; sx += 26) {
       const sawah = buildRobloxSawahPatchMesh(22, 18);
       sawah.position.set(sx, 0.1, -36);
       this.scene.add(sawah);
     }
-    for (let i = 0; i < 30; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       const t = buildRobloxTreeMesh(i);
-      const tx = i < 16 ? 78 + (i % 4) * 32 : -105 + (i % 2) * 14;
-      const tz = i < 16 ? -10 - Math.floor(i / 4) * 36 : -170 + Math.floor((i - 16) / 2) * 52;
+      const tx = i < 20 ? 78 + (i % 5) * 42 : -105 + (i % 2) * 14;
+      const tz = i < 20 ? -10 - Math.floor(i / 5) * 42 : -220 + Math.floor((i - 20) / 2) * 52;
       t.position.set(tx, 0, tz);
       t.scale.setScalar(1.15 + (i % 3) * 0.25);
       this.scene.add(t);
@@ -2404,6 +2923,11 @@ export class OpenWorldCityEngine {
       [-14, 72, Math.PI / 2],
       [-115, 25, Math.PI / 2],
       [-218, 25, Math.PI / 2],
+      [110, 0, Math.PI / 2],
+      [110, -65, Math.PI / 2],
+      [110, -145, Math.PI / 2],
+      [165, -135, -Math.PI / 2],
+      [230, 0, -Math.PI / 2],
     ];
     for (const [lx, lz, rotY] of lampPositions) {
       const lamp = buildStreetLampMesh(15.5);
@@ -2420,10 +2944,11 @@ export class OpenWorldCityEngine {
     // 9. PARKED DRIVEABLE VEHICLES
     this.spawnParkedVehicle('v_car_grove', 'car', -6, 0, 68, Math.PI, '#EF4444');
     this.spawnParkedVehicle('v_car_dt', 'car', 6, 0, -10, 0, '#38BDF8');
+    this.spawnParkedVehicle('v_car_east', 'car', 124, 0, -12, 0, '#A855F7');
     this.spawnParkedVehicle('v_cross_grove', 'cross', 6, 0, 74, Math.PI, '#F97316');
     this.spawnParkedVehicle('v_cross_island', 'cross', -222, 0.4, 25, -Math.PI / 2, '#10B981');
     this.spawnParkedVehicle('v_cross_hill', 'cross', 98, 0, -22, 0.6, '#22C55E');
-    this.spawnParkedVehicle('v_plane_air', 'plane', 145, 0, 142, Math.PI, '#FACC15');
+    this.spawnParkedVehicle('v_plane_air', 'plane', 185, 0, 195, Math.PI, '#FACC15');
 
     // 10. COLLECTIBLE COINS & SKY RINGS
     const coinCoords: Array<[number, number, number]> = [
@@ -2439,11 +2964,14 @@ export class OpenWorldCityEngine {
       [-118, 1.3, 25],
       [-167, 5.2, 25],
       [-232, 1.8, 25],
-      [145, 1.5, 95],
-      [145, 26, 20],
+      [118, 1.5, 0],
+      [118, 1.5, -65],
+      [185, 1.5, 130],
+      [185, 26, 20],
       [40, 32, -65],
       [98, 1.4, -36],
-      [128, 1.4, -36],
+      [155, 1.4, -100],
+      [240, 1.5, 0],
     ];
     for (const [cx, cy, cz] of coinCoords) {
       const m = buildCoinMesh();
@@ -2503,7 +3031,16 @@ export class OpenWorldCityEngine {
       });
     });
 
-    // 7 Street Ninjas + 1 Crimson Komandan Ninja patrolling the city!
+    // 0. Wife NPC: Sari (Istri Arie) at Grove Street beside Burger Stand & Store!
+    this.wifeRig = buildWifeNpcMesh();
+    const wifeTag = createNameTagSprite('Sari (Istri Arie)');
+    wifeTag.position.set(0, 2.75, 0);
+    this.wifeRig.root.add(wifeTag);
+    this.wifeRig.root.position.set(this.wifeX, 0, this.wifeZ);
+    this.wifeRig.root.rotation.y = this.wifeYaw;
+    this.scene.add(this.wifeRig.root);
+
+    // 7 Street Ninjas + 1 Crimson Komandan Ninja (peaceful hidden before Misi 3!)
     const ninjaCoords: Array<{ x: number; z: number; isCommander: boolean }> = [
       { x: 16, z: 16, isCommander: false },
       { x: -16, z: 14, isCommander: false },
@@ -2517,6 +3054,7 @@ export class OpenWorldCityEngine {
     ninjaCoords.forEach((nc, idx) => {
       const rig = buildNinjaEnemyRig(nc.isCommander);
       rig.root.position.set(nc.x, 0, nc.z);
+      rig.root.visible = false; // Stay calm/hidden before combat missions start
       this.scene.add(rig.root);
       this.ninjaEnemies.push({
         rig,
@@ -2525,8 +3063,8 @@ export class OpenWorldCityEngine {
         homeX: nc.x,
         homeZ: nc.z,
         yaw: 0,
-        hp: nc.isCommander ? 220 : 85,
-        maxHp: nc.isCommander ? 220 : 85,
+        hp: nc.isCommander ? 580 : 260,
+        maxHp: nc.isCommander ? 580 : 260,
         isCommander: nc.isCommander,
         attackTimer: 1.5 + idx * 0.25,
         panicTimer: 0,
@@ -2539,9 +3077,9 @@ export class OpenWorldCityEngine {
 
     // 4. AI Marvel Parody Superhero Allies patrolling & fighting Ninjas in the city!
     const allyDefs: Array<{ charId: CharacterId; skinId: string; label: string; x: number; z: number }> = [
-      { charId: 'roblox', skinId: 'cten_default', label: 'Cten Amarta', x: -16, z: 24 },
-      { charId: 'runner', skinId: 'hulek_default', label: 'Hulek', x: 18, z: -8 },
-      { charId: 'robot', skinId: 'ironion_default', label: 'Ironion', x: -24, z: -26 },
+      { charId: 'roblox', skinId: 'roblox_default', label: 'Cten Amarta', x: -16, z: 24 },
+      { charId: 'runner', skinId: 'runner_default', label: 'Hulek', x: 18, z: -8 },
+      { charId: 'robot', skinId: 'robot_default', label: 'Ironion', x: -24, z: -26 },
       { charId: 'venom', skinId: 'venom_default', label: 'Vidoom', x: 22, z: -48 },
     ];
     allyDefs.forEach((ad, idx) => {
@@ -2567,17 +3105,19 @@ export class OpenWorldCityEngine {
       });
     });
 
-    // 8 Colorful AI Traffic Cars cruising cleanly on roads & bridges
+    // 10 Colorful AI Traffic Cars cruising cleanly on roads & outer avenues
     const carColors = ['#EF4444', '#38BDF8', '#FACC15', '#10B981', '#A855F7', '#F97316', '#EC4899', '#F8FAFC'];
     const trafficDefs: Array<{ axis: 'x' | 'z'; lanePos: number; min: number; max: number; start: number; speed: number; dir: 1 | -1 }> = [
-      { axis: 'x', lanePos: -3.2, min: -105, max: 110, start: -40, speed: 15, dir: 1 },
-      { axis: 'x', lanePos: 3.2, min: -105, max: 110, start: 60, speed: 13, dir: -1 },
-      { axis: 'x', lanePos: 51.8, min: -55, max: 95, start: 20, speed: 12, dir: 1 },
-      { axis: 'x', lanePos: 58.2, min: -55, max: 95, start: -30, speed: 14, dir: -1 },
-      { axis: 'x', lanePos: -68.2, min: -105, max: 105, start: 10, speed: 16, dir: 1 },
-      { axis: 'x', lanePos: -61.8, min: -105, max: 105, start: -30, speed: 13, dir: -1 },
-      { axis: 'z', lanePos: -52.8, min: -120, max: 110, start: -60, speed: 17, dir: 1 },
-      { axis: 'z', lanePos: -59.2, min: -120, max: 110, start: 50, speed: 15, dir: -1 },
+      { axis: 'x', lanePos: -3.2, min: -105, max: 240, start: -40, speed: 15, dir: 1 },
+      { axis: 'x', lanePos: 3.2, min: -105, max: 240, start: 60, speed: 13, dir: -1 },
+      { axis: 'x', lanePos: 51.8, min: -55, max: 210, start: 20, speed: 12, dir: 1 },
+      { axis: 'x', lanePos: 58.2, min: -55, max: 210, start: -30, speed: 14, dir: -1 },
+      { axis: 'x', lanePos: -68.2, min: -105, max: 230, start: 10, speed: 16, dir: 1 },
+      { axis: 'x', lanePos: -61.8, min: -105, max: 230, start: -30, speed: 13, dir: -1 },
+      { axis: 'z', lanePos: -52.8, min: -195, max: 160, start: -60, speed: 17, dir: 1 },
+      { axis: 'z', lanePos: -59.2, min: -195, max: 160, start: 50, speed: 15, dir: -1 },
+      { axis: 'z', lanePos: 121.2, min: -195, max: 185, start: -80, speed: 16, dir: 1 },
+      { axis: 'z', lanePos: 114.8, min: -195, max: 185, start: 90, speed: 15, dir: -1 },
     ];
     trafficDefs.forEach((def, idx) => {
       const rig = buildSportsCarMesh(carColors[idx % carColors.length]);
@@ -2637,7 +3177,7 @@ export class OpenWorldCityEngine {
   }
 
   private getDistrictName(x: number, z: number): string {
-    if (Math.hypot(x - LANDMARKS.arena.x, z - LANDMARKS.arena.z) < 26) return 'Arena Naga Roblox';
+    if (Math.hypot(x - LANDMARKS.arena.x, z - LANDMARKS.arena.z) < 28) return 'Arena Naga Roblox';
     if (Math.hypot(x - LANDMARKS.shop.x, z - LANDMARKS.shop.z) < 12) return 'Toko Baju & Skin';
     if (Math.hypot(x - LANDMARKS.dojo.x, z - LANDMARKS.dojo.z) < 12) return 'Dojo Latihan Hero';
     if (Math.hypot(x - LANDMARKS.arcade.x, z - LANDMARKS.arcade.z) < 12) return 'Arcade Mahjong';
@@ -2645,7 +3185,9 @@ export class OpenWorldCityEngine {
     if (x < -123 && z >= 18 && z <= 32) return 'Jembatan Pantai';
     if (x < -92) return 'Pantai Santa Maria';
     if (x >= -100 && x <= -64 && (Math.abs(z) < 8 || Math.abs(z + 65) < 8)) return 'Jembatan Kota';
-    if (x > 96 && z > 12) return 'Bandara Kota 3D';
+    if (z < -205 && Math.abs(x) < 70) return 'Taman Kota Utara';
+    if (x > 130 && z > 20) return 'Bandara Kota 3D';
+    if (x > 215) return 'Distrik Timur Raya';
     if (x > 65 && z <= -12) return 'Bukit & Sawah Hijau';
     if (z > 52 && Math.abs(x) < 60) return 'Grove Street';
     return 'Pusat Kota Downtown';
@@ -2921,8 +3463,8 @@ export class OpenWorldCityEngine {
   };
 
   private resolveBuildingCollision(nextX: number, nextZ: number, radius: number): { x: number; z: number } {
-    let rx = Math.max(-295, Math.min(295, nextX));
-    let rz = Math.max(-295, Math.min(295, nextZ));
+    let rx = Math.max(-415, Math.min(415, nextX));
+    let rz = Math.max(-395, Math.min(395, nextZ));
     for (const c of this.colliders) {
       if (this.py >= c.height + 0.5) continue;
       if (rx + radius > c.minX && rx - radius < c.maxX && rz + radius > c.minZ && rz - radius < c.maxZ) {
@@ -3091,18 +3633,38 @@ export class OpenWorldCityEngine {
       animatePedestrianRig(p.rig, 'walk', this.animTime * 6.5 + p.phase, dt);
     }
 
-    // 2A. AI Marvel-Parody Superhero Allies assisting against Ninjas!
+    // 1B. Wife NPC (Sari - Istri Arie) animation & warm reaction near Grove Street
+    if (this.wifeRig && this.endingMoviePhase !== 'playing') {
+      const distWife = Math.hypot(this.px - this.wifeX, this.pz - this.wifeZ);
+      this.wifeYaw = Math.atan2(this.px - this.wifeX, this.pz - this.wifeZ);
+      this.wifeRig.root.position.set(this.wifeX, 0, this.wifeZ);
+      this.wifeRig.root.rotation.y = this.wifeYaw;
+      const wifeClip =
+        this.cutscenePhase === 'wake_up' || this.cutscenePhase === 'hero_slam'
+          ? 'Victory'
+          : this.cutscenePhase === 'vomit_faint'
+            ? 'Cough'
+            : distWife < 7.5
+              ? 'Victory'
+              : 'Idle';
+      animateCharacterRig(this.wifeRig, wifeClip, this.animTime + 0.4, dt);
+    }
+
+    // 2A. AI Marvel-Parody Superhero Allies (Calm patrol before Misi 3, assist in combat once combat missions begin!)
     for (const ally of this.heroAllies) {
+      if (this.endingMoviePhase === 'playing') continue;
       if (ally.punchAnimTimer > 0) ally.punchAnimTimer = Math.max(0, ally.punchAnimTimer - dt);
       if (ally.skillTimer > 0) ally.skillTimer = Math.max(0, ally.skillTimer - dt);
       let nearestNinja: NinjaEnemy | null = null;
       let nearestDist = 42;
-      for (const nj of this.ninjaEnemies) {
-        if (nj.defeated) continue;
-        const d = Math.hypot(nj.x - ally.x, nj.z - ally.z);
-        if (d < nearestDist) {
-          nearestDist = d;
-          nearestNinja = nj;
+      if (this.missionStep >= 2) {
+        for (const nj of this.ninjaEnemies) {
+          if (nj.defeated || !nj.rig.root.visible) continue;
+          const d = Math.hypot(nj.x - ally.x, nj.z - ally.z);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestNinja = nj;
+          }
         }
       }
 
@@ -3157,9 +3719,15 @@ export class OpenWorldCityEngine {
       ally.rig.root.rotation.y = ally.yaw;
     }
 
-    // 2B. Ninja Enemies Patrol, Combat AI, & Shuriken Throw
+    // 2B. Ninja Enemies (Hidden/Peaceful until Misi 3 / Commander until Misi 5!)
     for (const nj of this.ninjaEnemies) {
+      const ninjaActive = nj.isCommander ? this.missionStep >= 4 : this.missionStep >= 2;
+      if (!ninjaActive) {
+        nj.rig.root.visible = false;
+        continue;
+      }
       if (nj.defeated) {
+        nj.rig.root.visible = false;
         nj.respawnTimer -= dt;
         if (nj.respawnTimer <= 0) {
           nj.defeated = false;
@@ -3170,10 +3738,11 @@ export class OpenWorldCityEngine {
         }
         continue;
       }
+      nj.rig.root.visible = true;
       if (nj.hitFlashTimer > 0) nj.hitFlashTimer = Math.max(0, nj.hitFlashTimer - dt);
       const distPlayer = Math.hypot(this.px - nj.x, this.pz - nj.z);
 
-      if (this.cutscenePhase === 'done' && distPlayer < 26) {
+      if (this.cutscenePhase === 'done' && this.endingMoviePhase !== 'playing' && distPlayer < 26) {
         const dx = this.px - nj.x;
         const dz = this.pz - nj.z;
         nj.yaw = Math.atan2(dx, dz);
@@ -3195,7 +3764,7 @@ export class OpenWorldCityEngine {
         if (nj.attackTimer <= 0 && distPlayer < 22) {
           nj.attackTimer = nj.isCommander ? 1.85 : 2.6;
           if (distPlayer <= 3.6) {
-            this.playerHp = Math.max(0, this.playerHp - (nj.isCommander ? 14 : 9));
+            this.playerHp = Math.max(0, this.playerHp - (nj.isCommander ? 18 : 12));
             this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
             audioEngine.playHit();
           } else {
@@ -3263,11 +3832,12 @@ export class OpenWorldCityEngine {
       }
     }
 
-    // 5. Boss Master Naga Roblox animation & AI!
+    // 5. Boss Master Naga Roblox animation & AI (Calm in distant Arena until Misi 6 or provoked!)
     if (!this.bossDefeated) {
       const distPlayer = Math.hypot(this.px - this.dragonX, this.pz - this.dragonZ);
       const patrolAng = this.animTime * 0.45;
-      if (distPlayer < 32 && this.cutscenePhase === 'done') {
+      const bossAggro = this.missionStep >= 5 || this.bossHp < this.bossMaxHp;
+      if (bossAggro && distPlayer < 32 && this.cutscenePhase === 'done' && this.endingMoviePhase !== 'playing') {
         this.dragonYaw = Math.atan2(this.px - this.dragonX, this.pz - this.dragonZ);
         this.bossFireTimer -= dt;
         if (this.bossFireTimer <= 0) {
@@ -3327,8 +3897,7 @@ export class OpenWorldCityEngine {
           if (Math.hypot(pr.x - dm.x, pr.z - dm.z) < 2.2) {
             dm.wobble = 1;
             this.trainingHits += 1;
-            this.heroPower += 6;
-            if (this.trainingHits % 3 === 0) this.heroLevel += 1;
+            this.recomputeHeroPowerFromUpgrade();
             audioEngine.playHit();
             this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
             this.spawnHitRing(dm.x, 1.5, dm.z, '#EF4444');
@@ -3338,6 +3907,14 @@ export class OpenWorldCityEngine {
               this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
               audioEngine.playReward();
               this.updateMissionBeacon();
+              this.showStoryDialog(
+                'misi3_start',
+                'Cten Amarta',
+                'Komandan Sekutu Hero',
+                '#38BDF8',
+                'Geng Ninja mulai turun ke jalan! Sari aman di Grove Street—Arie & semua hero, ayo kalahkan 5 Ninja!',
+                'CA'
+              );
             }
             remove = true;
             break;
@@ -3346,8 +3923,8 @@ export class OpenWorldCityEngine {
         // Hit Ninja Enemies!
         if (!remove) {
           for (const nj of this.ninjaEnemies) {
-            if (!nj.defeated && Math.hypot(pr.x - nj.x, pr.z - nj.z) < 2.2) {
-              const dmg = this.isSpiderMode || this.isVenomMode ? this.heroPower * 1.9 : this.heroPower * 1.1;
+            if (!nj.defeated && nj.rig.root.visible && Math.hypot(pr.x - nj.x, pr.z - nj.z) < 2.2) {
+              const dmg = Math.round(this.heroPower * 0.92);
               this.damageNinja(nj, dmg);
               remove = true;
               break;
@@ -3356,28 +3933,14 @@ export class OpenWorldCityEngine {
         }
         // Hit Bos Master Naga Roblox!
         if (!remove && !this.bossDefeated && Math.hypot(pr.x - this.dragonX, pr.z - this.dragonZ) < 6.8) {
-          const dmg = this.isSpiderMode || this.isVenomMode ? this.heroPower * 2 : this.heroPower;
-          this.bossHp = Math.max(0, this.bossHp - dmg);
-          audioEngine.playHit();
-          this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
-          this.spawnHitRing(pr.x, Math.max(2.2, pr.y), pr.z, '#F87171');
+          const dmg = Math.round(this.heroPower * 0.95);
+          this.damageBossBySkill(dmg, pr.x, Math.max(2.2, pr.y), pr.z);
           remove = true;
-          if (this.bossHp <= 0) {
-            this.bossDefeated = true;
-            this.dragonRig.group.visible = false;
-            audioEngine.playLevelClear();
-            this.callbacks.onCoinEarned(1000, 500);
-            this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
-            if (this.missionStep === 5) {
-              this.missionStep = 6;
-              this.updateMissionBeacon();
-            }
-          }
         }
       } else {
         // Dragon fireball or Ninja shuriken hitting player
         if (Math.hypot(pr.x - this.px, pr.z - this.pz) < 2.2 && Math.abs(pr.y - (this.py + 1.2)) < 2.4) {
-          this.playerHp = Math.max(0, this.playerHp - 14);
+          this.playerHp = Math.max(0, this.playerHp - 18);
           this.combatRedFlash = 1.0;
           this.spawnHitRing(this.px, this.py + 1.3, this.pz, '#DC2626');
           audioEngine.playHit();
@@ -3486,7 +4049,7 @@ export class OpenWorldCityEngine {
         }
         sk.mesh.position.set(sk.x, sk.y, sk.z);
         for (const nj of this.ninjaEnemies) {
-          if (!nj.defeated && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 2.8) {
+          if (!nj.defeated && nj.rig.root.visible && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 2.8) {
             sk.hitSet?.add(nj);
             this.damageNinja(nj, sk.dmg);
           }
@@ -3511,7 +4074,7 @@ export class OpenWorldCityEngine {
         sk.mesh.position.set(sk.x, sk.y, sk.z);
         sk.mesh.scale.setScalar(1 + frac * 1.8);
         for (const nj of this.ninjaEnemies) {
-          if (!nj.defeated && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 3.4) {
+          if (!nj.defeated && nj.rig.root.visible && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 3.4) {
             sk.hitSet?.add(nj);
             this.damageNinja(nj, sk.dmg * 0.7);
           }
@@ -3543,8 +4106,90 @@ export class OpenWorldCityEngine {
     if (this.heroSpeedBuffTimer > 0) this.heroSpeedBuffTimer = Math.max(0, this.heroSpeedBuffTimer - dt);
     if (this.combatRedFlash > 0) this.combatRedFlash = Math.max(0, this.combatRedFlash - dt * 2.1);
     if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
+    if (this.lastHitTimer > 0) {
+      this.lastHitTimer = Math.max(0, this.lastHitTimer - dt);
+      if (this.lastHitTimer <= 0) this.lastHitInfo = null;
+    }
+    if (this.storyDialog && this.storyDialogTimer > 0) {
+      this.storyDialogTimer -= dt;
+      if (this.storyDialogTimer <= 0) {
+        this.storyDialog = null;
+      }
+    }
 
     this.stepLivingWorld(dt);
+
+    // ---- FINAL ENDING MOVIE CUTSCENE (Sari + Arie + Hero Allies Victory Celebration!) ----
+    if (this.endingMoviePhase === 'playing') {
+      this.endingMovieTime += dt;
+      this.endingFireworkTimer -= dt;
+      this.guideArrow.visible = false;
+      this.px = 0;
+      this.py = 0;
+      this.pz = 66;
+      this.yaw = Math.PI;
+      this.wifeX = -1.7;
+      this.wifeZ = 66;
+      this.wifeYaw = Math.PI;
+
+      this.playerRoot.position.set(this.px, this.py, this.pz);
+      this.playerRoot.rotation.y = this.yaw;
+      animateCharacterRig(this.charRig, this.endingMovieTime < 4.5 ? 'Victory' : 'Dance', this.animTime, dt);
+      if (this.wifeRig) {
+        this.wifeRig.root.position.set(this.wifeX, 0, this.wifeZ);
+        this.wifeRig.root.rotation.y = this.wifeYaw;
+        animateCharacterRig(this.wifeRig, this.endingMovieTime < 6 ? 'Dance' : 'Victory', this.animTime + 0.5, dt);
+      }
+
+      this.heroAllies.forEach((ally, idx) => {
+        const ax = (idx - 1.5) * 3.2;
+        const az = 61.5;
+        ally.rig.root.position.set(ax, 0, az);
+        ally.rig.root.rotation.y = Math.atan2(-ax, 66 - az);
+        animateCharacterRig(ally.rig, 'Victory', this.animTime + idx * 0.6, dt);
+      });
+
+      if (this.endingFireworkTimer <= 0) {
+        this.endingFireworkTimer = 0.65;
+        const fwCols = ['#FACC15', '#38BDF8', '#EC4899', '#22C55E', '#EF4444'];
+        const col = fwCols[Math.floor(Math.random() * fwCols.length)];
+        this.spawnHitRing(
+          (Math.random() - 0.5) * 14,
+          6 + Math.random() * 6,
+          63 + (Math.random() - 0.5) * 8,
+          col
+        );
+      }
+
+      if (this.endingMovieTime >= 4 && !this.spokenEndingBeats.has(2)) {
+        this.spokenEndingBeats.add(2);
+        this.endingMovieCaption =
+          'Arie (Spiderme): "Dari anak Geng Arie sampai jadi pahlawan kota—ini semua untukmu Sari & warga Kota 3D!"';
+        audioEngine.speakDubbingId(
+          'Dari anak Geng Arie sampai jadi pahlawan kota, ini semua untukmu Sari dan warga Kota 3D!'
+        );
+      } else if (this.endingMovieTime >= 8 && !this.spokenEndingBeats.has(3)) {
+        this.spokenEndingBeats.add(3);
+        this.endingMovieCaption =
+          'TAMAT • Semua Misi Selesai! Kini 29 Hero bebas menjelajahi Kota 3D tanpa batas!';
+        audioEngine.speakDubbingId('Tamat! Semua misi selesai, selamat menjelajah bebas bersama 29 pahlawan!');
+      }
+
+      const camAng = this.endingMovieTime * 0.42;
+      this.camera.position.set(Math.sin(camAng) * 9.2, 3.6 + Math.sin(camAng * 0.7) * 0.6, 65 + Math.cos(camAng) * 9.2);
+      this.camera.lookAt(-0.7, 1.55, 65);
+
+      if (this.endingMovieTime >= 12.2) {
+        this.skipEndingMovie();
+      } else {
+        this.hudThrottle += dt;
+        if (this.hudThrottle >= 0.08) {
+          this.hudThrottle = 0;
+          this.emitHud();
+        }
+      }
+      return;
+    }
 
     // ---- OPENING STORE CUTSCENE: FICTOR GENG ARIE -> SPIDERME -> SKY DROP & ASPHALT CRACK! ----
     if (this.cutscenePhase !== 'done') {
@@ -3552,7 +4197,7 @@ export class OpenWorldCityEngine {
       this.guideArrow.visible = false;
       if (this.cutsceneTime < 2.8) {
         this.cutscenePhase = 'walk_buy';
-        this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store, beli Burger sama Cola!');
+        this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store bareng istrinya Sari, beli Burger & Cola!');
         const frac = this.cutsceneTime / 2.8;
         this.px = frac * 5.6;
         this.pz = 69 - frac * 5.4;
@@ -3748,47 +4393,113 @@ export class OpenWorldCityEngine {
 
     if (this.vehicle === 'foot') {
       if (this.isSkySwinging) {
-        // ---- MECHANIC 1: SKY WEB-SWING (Pendulum Arc across the sky!) ----
+        // ---- MECHANIC 1: PER-HERO UNIQUE FLIGHT / TRAVERSAL ----
+        const flight = HERO_FLIGHT_SKILLS[this.activeCharId];
         this.skySwingTimer += dt;
-        const swingFrac = Math.min(1, this.skySwingTimer / 1.5);
-        // Steering left/right gently curves swing heading
-        this.yaw -= moveX * 1.8 * dt;
+        this.flightFxTimer += dt;
+        const swingFrac = Math.min(1, this.skySwingTimer / Math.max(0.5, this.skySwingDuration));
+        this.yaw -= moveX * 2.0 * dt;
         const dirX = Math.sin(this.yaw);
         const dirZ = Math.cos(this.yaw);
-        const swingHorizSpd = 24 + Math.sin(swingFrac * Math.PI) * 10;
+
+        let flightHorizSpd = flight.horizSpeed;
+        let targetVy = 0;
+        if (flight.style === 'web_swing') {
+          flightHorizSpd = 24 + Math.sin(swingFrac * Math.PI) * 10;
+          targetVy = -4 + swingFrac * 18;
+        } else if (flight.style === 'jet_thruster' || flight.style === 'photon_flight') {
+          // Supersonic jet or Photon flight: smooth sustained cruise + climb when pressing forward/up
+          flightHorizSpd = flight.horizSpeed + Math.sin(swingFrac * Math.PI) * 7;
+          targetVy = moveZ < -0.1 ? 11.0 : moveZ > 0.1 ? -5.5 : 3.6 - swingFrac * 1.8;
+        } else if (flight.style === 'wing_flight') {
+          // Flapping Falcon / Wasp wings flight
+          flightHorizSpd = flight.horizSpeed + Math.sin(swingFrac * Math.PI) * 6;
+          targetVy = 5.4 + Math.sin(this.animTime * 11) * 1.8 - swingFrac * 4.5;
+        } else if (flight.style === 'cosmic_surf') {
+          // Silver Surfer high-speed cosmic board glide
+          flightHorizSpd = 36 + Math.sin(swingFrac * Math.PI) * 6;
+          targetVy = moveZ < -0.1 ? 9.5 : 2.2 + Math.sin(this.animTime * 5) * 1.2;
+        } else if (flight.style === 'thunder_flight') {
+          // Thoor hammer pull flight: strong soaring arc + sky climb
+          flightHorizSpd = 29 + Math.sin(swingFrac * Math.PI) * 8;
+          targetVy = 7.5 - swingFrac * 6.5;
+        } else if (flight.style === 'mystic_levitate') {
+          // Mystic cloak / chaos / vision levitation: steady floating glide
+          flightHorizSpd = flight.horizSpeed;
+          targetVy = Math.sin(this.animTime * 4) * 1.6 + (moveZ < -0.1 ? 5.5 : 1.4);
+        } else if (flight.style === 'titan_leap') {
+          // Colossal parabolic jump arc -> auto-slams ground!
+          flightHorizSpd = flight.horizSpeed;
+          targetVy = flight.launchVy * (1 - swingFrac * 1.85);
+        } else if (flight.style === 'symbiote_wings') {
+          flightHorizSpd = 27 + Math.sin(swingFrac * Math.PI) * 6;
+          targetVy = 6.2 - swingFrac * 9.5;
+        } else if (flight.style === 'shield_glide') {
+          flightHorizSpd = flight.horizSpeed + Math.sin(swingFrac * Math.PI) * 5;
+          targetVy = 3.2 - swingFrac * 5.2;
+        } else if (flight.style === 'kinetic_pounce' || flight.style === 'size_vault') {
+          flightHorizSpd = flight.horizSpeed;
+          targetVy = 7.5 - swingFrac * 12.0;
+        } else if (flight.style === 'cable_zip') {
+          flightHorizSpd = flight.horizSpeed + 2;
+          targetVy = 5.0 - swingFrac * 9.0;
+        } else {
+          // Parkour super vault / teleport flip
+          flightHorizSpd = flight.horizSpeed;
+          targetVy = 8.2 - swingFrac * 14.5;
+        }
+
         const nextPos = this.resolveBuildingCollision(
-          this.px + dirX * swingHorizSpd * dt,
-          this.pz + dirZ * swingHorizSpd * dt,
+          this.px + dirX * flightHorizSpd * dt,
+          this.pz + dirZ * flightHorizSpd * dt,
           0.7
         );
         this.px = nextPos.x;
         this.pz = nextPos.z;
-        // Pendulum arc vertical speed: swoop down slightly mid-arc then lift cleanly!
-        const targetVy = -4 + swingFrac * 18;
         this.vy += (targetVy - this.vy) * Math.min(1, dt * 8);
         this.py = Math.max(1.2, this.py + this.vy * dt);
-        this.glideVx = dirX * swingHorizSpd;
-        this.glideVz = dirZ * swingHorizSpd;
-        this.speed = swingHorizSpd;
+        this.glideVx = dirX * flightHorizSpd;
+        this.glideVz = dirZ * flightHorizSpd;
+        this.speed = flightHorizSpd;
         this.grounded = false;
         action = 'jump';
 
-        // Stretch sky web line toward high sky anchor ahead
-        const startV = new THREE.Vector3(this.px, this.py + 1.5, this.pz);
-        const endV = new THREE.Vector3(this.skySwingAnchor.x, this.skySwingAnchor.y, this.skySwingAnchor.z);
-        const ropeLen = Math.max(0.5, startV.distanceTo(endV));
-        this.webRope.visible = true;
-        this.webRope.position.copy(startV).add(endV).multiplyScalar(0.5);
-        this.webRope.lookAt(endV);
-        this.webRope.scale.set(1, 1, ropeLen);
+        // Periodic per-hero mid-air VFX trail (NO spider web for non-spider heroes!)
+        if (this.flightFxTimer >= 0.16) {
+          this.flightFxTimer = 0;
+          if (flight.style === 'jet_thruster') {
+            this.spawnHitRing(this.px - dirX * 0.9, this.py + 0.55, this.pz - dirZ * 0.9, '#38BDF8');
+            this.spawnHitRing(this.px - dirX * 1.4, this.py + 0.45, this.pz - dirZ * 1.4, '#F97316');
+          } else if (flight.style === 'thunder_flight') {
+            this.spawnHitRing(this.px + dirX * 0.6, this.py + 1.1, this.pz + dirZ * 0.6, '#60A5FA');
+          } else if (flight.style === 'mystic_levitate') {
+            this.spawnHitRing(this.px, this.py + 0.2, this.pz, '#F59E0B');
+          } else if (flight.style !== 'web_swing') {
+            this.spawnHitRing(this.px - dirX * 0.5, this.py + 0.65, this.pz - dirZ * 0.5, flight.colorHex);
+          }
+        }
 
-        if (this.skySwingTimer >= 1.5) {
+        if (flight.style === 'web_swing') {
+          const startV = new THREE.Vector3(this.px, this.py + 1.5, this.pz);
+          const endV = new THREE.Vector3(this.skySwingAnchor.x, this.skySwingAnchor.y, this.skySwingAnchor.z);
+          const ropeLen = Math.max(0.5, startV.distanceTo(endV));
+          this.webRope.visible = true;
+          this.webRope.position.copy(startV).add(endV).multiplyScalar(0.5);
+          this.webRope.lookAt(endV);
+          this.webRope.scale.set(1, 1, ropeLen);
+        } else {
+          this.webRope.visible = false;
+        }
+
+        if (this.skySwingTimer >= this.skySwingDuration) {
           this.isSkySwinging = false;
           this.webRope.visible = false;
-          this.vy = Math.max(this.vy, 7.5);
+          if (flight.style === 'web_swing') {
+            this.vy = Math.max(this.vy, 7.5);
+          }
         }
       } else if (this.isLampZipping) {
-        // ---- MECHANIC 2: TALL LAMP GRAPPLE ZIP (Taut pull straight onto lamp top!) ----
+        // ---- MECHANIC 2: TALL LAMP GRAPPLE/BOOST ZIP ----
         this.lampZipTimer += dt;
         const dx = this.lampAnchorTarget.x - this.px;
         const dy = this.lampAnchorTarget.y - this.py;
@@ -3815,7 +4526,8 @@ export class OpenWorldCityEngine {
           this.grounded = true;
           this.perchedLamp = { ...this.lampAnchorTarget };
           this.checkPatrolMissionDone();
-          this.callbacks.onEventToast?.('Pose Spiderme di atas Lampu! Pencet Terbang untuk ayun!');
+          const fMeta = HERO_FLIGHT_SKILLS[this.activeCharId];
+          this.callbacks.onEventToast?.(`Di atas Lampu! Tekan ${fMeta.shortLabel} untuk meluncur!`);
         }
       } else {
         this.webRope.visible = false;
@@ -3846,7 +4558,7 @@ export class OpenWorldCityEngine {
             audioEngine.playFootstep(this.px < -95 ? 'wood' : 'asphalt', 0.65);
           }
         } else if (!this.grounded && (Math.abs(this.glideVx) > 0.5 || Math.abs(this.glideVz) > 0.5)) {
-          // Preserve smooth air momentum after releasing sky web-swing
+          // Preserve smooth air momentum after releasing flight skill
           const next = this.resolveBuildingCollision(this.px + this.glideVx * dt, this.pz + this.glideVz * dt, 0.7);
           this.px = next.x;
           this.pz = next.z;
@@ -3869,11 +4581,16 @@ export class OpenWorldCityEngine {
         this.vy -= 26 * dt;
         this.py += this.vy * dt;
         if (this.py <= groundY) {
-          if (!this.grounded && impactVy < -17.5 && !this.perchedLamp && groundY >= -0.05) {
-            // Real-time high fall slams cracks into asphalt + sound effect!
-            this.spawnAsphaltCrackImpact(this.px, this.pz, 1.1);
-            audioEngine.playAsphaltSlam(Math.min(1.3, Math.abs(impactVy) / 22));
-            this.cameraShake = 0.55;
+          if (!this.grounded && (impactVy < -17.5 || this.flightSlamOnLand) && !this.perchedLamp && groundY >= -0.05) {
+            const slamScale = this.flightSlamOnLand ? 1.55 : 1.1;
+            this.spawnAsphaltCrackImpact(this.px, this.pz, slamScale);
+            audioEngine.playAsphaltSlam(Math.min(1.45, Math.max(1.0, Math.abs(impactVy) / 20)));
+            this.cameraShake = this.flightSlamOnLand ? 0.75 : 0.55;
+            if (this.flightSlamOnLand) {
+              this.spawnHitRing(this.px, groundY + 0.3, this.pz, '#22C55E');
+              this.applySkillAoE(this.px, this.pz, 10.5, Math.round(this.heroPower * 1.25), true, 'push');
+              this.flightSlamOnLand = false;
+            }
           }
           this.py = groundY;
           this.vy = 0;
@@ -3884,6 +4601,30 @@ export class OpenWorldCityEngine {
       }
 
       if (this.danceTimer > 0) this.danceTimer -= dt;
+      const activeFlightStyle = HERO_FLIGHT_SKILLS[this.activeCharId].style;
+      const flightClip =
+        activeFlightStyle === 'web_swing'
+          ? 'WebSwing'
+          : activeFlightStyle === 'jet_thruster' ||
+              activeFlightStyle === 'symbiote_wings' ||
+              activeFlightStyle === 'wing_flight' ||
+              activeFlightStyle === 'photon_flight'
+            ? 'JetFly'
+            : activeFlightStyle === 'thunder_flight'
+              ? 'HammerFly'
+              : activeFlightStyle === 'mystic_levitate' || activeFlightStyle === 'cosmic_surf'
+                ? 'Levitate'
+                : activeFlightStyle === 'titan_leap' || activeFlightStyle === 'size_vault'
+                  ? 'TitanLeap'
+                  : activeFlightStyle === 'shield_glide'
+                    ? 'ShieldGlide'
+                    : activeFlightStyle === 'cable_zip'
+                      ? 'LampZip'
+                      : activeFlightStyle === 'kinetic_pounce'
+                        ? 'NarutoRun'
+                        : this.skySwingTimer < 0.6
+                          ? 'Roll'
+                          : 'Jump';
       const footClip =
         this.skillAnimTimer > 0
           ? this.skillAnimClip
@@ -3896,9 +4637,18 @@ export class OpenWorldCityEngine {
             : this.webShotAnimTimer > 0
               ? 'WebShot'
               : this.isLampZipping
-                ? 'LampZip'
+                ? activeFlightStyle === 'jet_thruster' ||
+                  activeFlightStyle === 'symbiote_wings' ||
+                  activeFlightStyle === 'wing_flight' ||
+                  activeFlightStyle === 'photon_flight'
+                  ? 'JetFly'
+                  : activeFlightStyle === 'thunder_flight'
+                    ? 'HammerFly'
+                    : activeFlightStyle === 'mystic_levitate' || activeFlightStyle === 'cosmic_surf'
+                      ? 'Levitate'
+                      : 'LampZip'
                 : this.isSkySwinging
-                  ? 'WebSwing'
+                  ? flightClip
                   : this.perchedLamp !== null
                     ? 'Perch'
                     : action === 'jump'
@@ -3910,8 +4660,11 @@ export class OpenWorldCityEngine {
                           : 'Idle';
       animateCharacterRig(this.charRig, footClip, this.animTime, dt);
 
-      // Anchor 3D webRope directly from raised right hand during WebSwing & LampZip!
-      if (this.isSkySwinging || this.isLampZipping) {
+      // Anchor 3D webRope ONLY when the active hero uses web/symbiote tether!
+      const showRope =
+        (this.isSkySwinging && activeFlightStyle === 'web_swing') ||
+        (this.isLampZipping && (this.activeCharId === 'spider' || this.activeCharId === 'venom'));
+      if (showRope) {
         this.playerRoot.position.set(this.px, this.py, this.pz);
         this.playerRoot.rotation.set(0, this.yaw, 0);
         this.playerRoot.updateMatrixWorld(true);
@@ -3924,6 +4677,8 @@ export class OpenWorldCityEngine {
         this.webRope.position.copy(_v1).add(_v2).multiplyScalar(0.5);
         this.webRope.lookAt(_v2);
         this.webRope.scale.set(1, 1, ropeLen);
+      } else if (this.isSkySwinging || this.isLampZipping) {
+        this.webRope.visible = false;
       }
     } else if (this.vehicle === 'car' || this.vehicle === 'cross') {
       action = 'drive';
@@ -3994,8 +4749,8 @@ export class OpenWorldCityEngine {
       this.pz += Math.cos(this.yaw) * this.speed * dt;
       if (this.speed > 14 || pitchCmd > 0) this.py += climbCmd * 16 * dt;
       else this.py -= 10 * dt;
-      this.px = Math.max(-315, Math.min(315, this.px));
-      this.pz = Math.max(-315, Math.min(315, this.pz));
+      this.px = Math.max(-440, Math.min(440, this.px));
+      this.pz = Math.max(-420, Math.min(420, this.pz));
       this.py = Math.max(0, Math.min(145, this.py));
       this.grounded = this.py <= 0.15;
 
@@ -4118,13 +4873,14 @@ export class OpenWorldCityEngine {
     const timePeriodLabel = hh >= 5 && hh < 11 ? 'Pagi' : hh >= 11 && hh < 15 ? 'Siang' : hh >= 15 && hh < 19 ? 'Sore' : 'Malam';
 
     const radarEnemies: Array<{ x: number; z: number; isBoss?: boolean }> = this.ninjaEnemies
-      .filter((n) => !n.defeated)
+      .filter((n) => !n.defeated && n.rig.root.visible)
       .map((n) => ({ x: n.x, z: n.z, isBoss: n.isCommander }));
     if (!this.bossDefeated) {
       radarEnemies.push({ x: this.dragonX, z: this.dragonZ, isBoss: true });
     }
 
     const activeSkill = HERO_SKILLS[this.activeCharId];
+    const activeFlight = HERO_FLIGHT_SKILLS[this.activeCharId];
     this.callbacks.onHudUpdate({
       vehicle: this.vehicle,
       activeCharId: this.activeCharId,
@@ -4156,10 +4912,16 @@ export class OpenWorldCityEngine {
       activeSkillName: activeSkill.name,
       activeSkillShortLabel: activeSkill.shortLabel,
       activeSkillColor: activeSkill.colorHex,
+      activeFlightName: activeFlight.name,
+      activeFlightShortLabel: activeFlight.shortLabel,
+      activeFlightColor: activeFlight.colorHex,
       skillCooldown: Number(this.skillCooldown.toFixed(1)),
       skillMaxCooldown: this.skillMaxCooldown,
       cutscenePhase: this.cutscenePhase,
       cutsceneCaption: this.cutsceneCaption,
+      storyDialog: this.storyDialog,
+      isEndingMovie: this.endingMoviePhase === 'playing',
+      endingMovieCaption: this.endingMovieCaption,
       missionStep: this.missionStep,
       missionTitle: missionMeta.title,
       missionHint: missionMeta.hint,
@@ -4171,6 +4933,7 @@ export class OpenWorldCityEngine {
       bossMaxHp: this.bossMaxHp,
       bossDefeated: this.bossDefeated,
       nearBoss: !this.bossDefeated && Math.hypot(this.px - this.dragonX, this.pz - this.dragonZ) < 38,
+      lastHitInfo: this.lastHitInfo,
       radarVehicles: this.parkedVehicles.map((v) => ({ x: v.x, z: v.z, kind: v.kind })),
       radarPeers: Array.from(this.peers.values()).map((p) => ({
         x: p.group.position.x,

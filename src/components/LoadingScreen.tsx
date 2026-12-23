@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import { audioEngine } from '../game/audio';
 import { animateCharacterRig, buildCharacterRig } from '../game/models3d';
+import { enterLandscapeFullscreen, isMobileOrTouchDevice } from '../game/orientation';
 
 interface LoadingScreenProps {
   onReady: () => void;
@@ -202,6 +203,12 @@ export function LoadingScreen({ onReady }: LoadingScreenProps) {
   const finishNow = () => {
     audioEngine.unlock();
     audioEngine.stopMusic();
+    const isCapacitorNative = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+    if (!isCapacitorNative && isMobileOrTouchDevice()) {
+      void enterLandscapeFullscreen(true);
+    }
     if (doneCalledRef.current) return;
     doneCalledRef.current = true;
     onReady();
@@ -215,59 +222,60 @@ export function LoadingScreen({ onReady }: LoadingScreenProps) {
       <div ref={stageRef} className="absolute inset-0 h-full w-full" />
 
       {/* Top Header */}
-      <div className="pointer-events-none relative z-10 flex items-start justify-between bg-gradient-to-b from-slate-950/90 via-slate-950/40 to-transparent px-4 pt-3 pb-6 sm:px-6">
-        <div className="flex items-center gap-2.5">
+      <div className="hud-safe-modal pointer-events-none relative z-10 flex items-start justify-between bg-gradient-to-b from-slate-950/90 via-slate-950/40 to-transparent pb-4">
+        <div className="flex min-w-0 items-center gap-2">
           <img
             src="/pwa-192x192.png"
             alt="Spiderme"
-            className="h-9 w-9 rounded-xl border border-red-400/60 object-cover shadow-lg sm:h-11 sm:w-11"
+            className="h-8 w-8 shrink-0 rounded-xl border border-red-400/60 object-cover shadow-lg sm:h-10 sm:w-10"
           />
-          <div>
-            <h1 className="font-display text-xl font-black tracking-tight text-white sm:text-2xl">
+          <div className="min-w-0">
+            <h1 className="font-display truncate text-lg font-black tracking-tight text-white sm:text-2xl">
               SPIDERME <span className="text-red-400">3D</span>
             </h1>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-sky-300 sm:text-xs">
+            <p className="truncate text-[10px] font-bold uppercase tracking-wider text-sky-300 sm:text-xs">
               Menyiapkan Open World Kota 3D
             </p>
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               unlockThemeSong();
             }}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-black shadow-lg active:scale-95 ${
+            className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-black shadow-lg active:scale-95 sm:px-3 sm:text-xs ${
               audioHint
                 ? 'border-sky-300 bg-sky-500/30 text-sky-100'
                 : 'border-white/25 bg-slate-900/85 text-amber-200'
             }`}
           >
-            <Volume2 className="h-3.5 w-3.5" />
-            <span>Lagu Spiderme</span>
+            <Volume2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Lagu Spiderme</span>
+            <span className="sm:hidden">Lagu</span>
           </button>
           <button
             type="button"
             onClick={finishNow}
-            className="flex items-center gap-1.5 rounded-xl border border-white/25 bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 shadow-lg active:scale-95"
+            className="flex items-center gap-1 rounded-xl border border-white/25 bg-amber-400 px-2.5 py-1.5 text-[11px] font-black text-slate-950 shadow-lg active:scale-95 sm:px-3 sm:text-xs"
           >
-            <SkipForward className="h-3.5 w-3.5" />
+            <SkipForward className="h-3.5 w-3.5 shrink-0" />
             <span>Lewati</span>
           </button>
         </div>
       </div>
 
       {/* Bottom Transform Caption & 12-Second Progress Bar */}
-      <div className="pointer-events-none relative z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent px-4 pt-6 pb-3 sm:px-8 sm:pb-4">
-        <div className="mx-auto max-w-xl">
+      <div className="hud-safe-bottom pointer-events-none relative z-10 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent pt-5">
+        <div className="mx-auto max-w-xl px-2">
           <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-            <span className="flex items-center gap-1.5 font-bold text-amber-200">
-              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-              <span>{phaseLabel}</span>
+            <span className="flex min-w-0 items-center gap-1.5 truncate font-bold text-amber-200">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span className="truncate">{phaseLabel}</span>
             </span>
-            <span className="font-mono-num font-black text-sky-400">
+            <span className="font-mono-num shrink-0 font-black text-sky-400">
               {progress}% · {secondsLeft}d
             </span>
           </div>

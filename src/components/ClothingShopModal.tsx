@@ -62,7 +62,7 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
   };
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto bg-slate-950/92 p-2 sm:p-4">
+    <div className="hud-safe-modal absolute inset-0 z-40 overflow-y-auto bg-slate-950/92">
       <div className="mx-auto flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/40 bg-[#0B1120] shadow-2xl">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-900/90 px-3 py-2 sm:px-4">
@@ -98,12 +98,12 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
           </div>
         </div>
 
-        {/* Filter Bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/10 bg-slate-950/60 px-3 py-1.5">
+        {/* Filter Bar (Horizontal scroll for 29 heroes cleanly on APK screens) */}
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-white/10 bg-slate-950/60 px-3 py-1.5">
           <button
             type="button"
             onClick={() => setFilterChar('all')}
-            className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
+            className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
               filterChar === 'all' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
@@ -114,7 +114,7 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
               key={c.id}
               type="button"
               onClick={() => setFilterChar(c.id)}
-              className={`rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
+              className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-extrabold transition ${
                 filterChar === c.id ? 'bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >

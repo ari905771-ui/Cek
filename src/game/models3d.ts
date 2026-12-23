@@ -1263,9 +1263,19 @@ export function buildCharacterRig(
     const bp = buildBlakPanterParts(bodyPivot, skin.primaryHex, skin.secondaryHex, skin.accentHex, isGhost);
     return { root, bodyPivot, ...bp, hoverboardMount, shieldMesh, mixer: null, clips: new Map(), activeClipName: '' };
   }
-  // 'dokter' -> Dokter Stren
-  const ds = buildDokterStrenParts(bodyPivot, skin.primaryHex, skin.secondaryHex, skin.accentHex, isGhost);
-  return { root, bodyPivot, ...ds, hoverboardMount, shieldMesh, mixer: null, clips: new Map(), activeClipName: '' };
+  if (characterId === 'dokter') {
+    const ds = buildDokterStrenParts(bodyPivot, skin.primaryHex, skin.secondaryHex, skin.accentHex, isGhost);
+    return { root, bodyPivot, ...ds, hoverboardMount, shieldMesh, mixer: null, clips: new Map(), activeClipName: '' };
+  }
+  const ch = buildCustomMarvelHeroParts(
+    characterId,
+    bodyPivot,
+    skin.primaryHex,
+    skin.secondaryHex,
+    skin.accentHex,
+    isGhost
+  );
+  return { root, bodyPivot, ...ch, hoverboardMount, shieldMesh, mixer: null, clips: new Map(), activeClipName: '' };
 }
 
 export function buildHoverboardMesh(def: HoverboardDef): THREE.Group {
@@ -1334,7 +1344,8 @@ export function animateCharacterRig(rig: CharacterRig, clip: AnimationClipName, 
   const dampSpeed =
     clip === 'MeleePunch1' || clip === 'MeleePunch2' || clip === 'MeleeKick' || clip === 'HeroSlam' || clip === 'SkillCast'
       ? 24
-      : clip === 'HeroDrop' || clip === 'WebSwing' || clip === 'LampZip' || clip === 'NinjaPanic'
+      : clip === 'HeroDrop' || clip === 'WebSwing' || clip === 'LampZip' || clip === 'NinjaPanic' ||
+        clip === 'JetFly' || clip === 'HammerFly' || clip === 'Levitate' || clip === 'TitanLeap' || clip === 'ShieldGlide'
       ? 18
       : clip === 'Idle' || clip === 'Perch'
       ? 11
@@ -1574,6 +1585,79 @@ export function animateCharacterRig(rig: CharacterRig, clip: AnimationClipName, 
     lLz = 0.08;
     rLx = 0.72;
     rLz = -0.08;
+  } else if (clip === 'JetFly') {
+    const hover = Math.sin(timeSec * 8.5);
+    bY = 0.28 + hover * 0.06;
+    bRx = 1.18 + hover * 0.04;
+    bRz = Math.sin(timeSec * 4.5) * 0.1;
+    hRx = -0.82;
+    lAx = 0.48;
+    lAy = 0.18;
+    lAz = 0.28;
+    rAx = 0.48;
+    rAy = -0.18;
+    rAz = -0.28;
+    lLx = 0.12;
+    lLz = 0.06;
+    rLx = -0.08;
+    rLz = -0.06;
+  } else if (clip === 'HammerFly') {
+    const surge = Math.sin(timeSec * 9);
+    bY = 0.26 + surge * 0.06;
+    bRx = 1.05;
+    bRz = -0.08;
+    hRx = -0.74;
+    rAx = -2.75 + surge * 0.06;
+    rAz = -0.1;
+    lAx = 0.62;
+    lAz = 0.34;
+    lLx = 0.22;
+    rLx = -0.14;
+  } else if (clip === 'Levitate') {
+    const bob = Math.sin(timeSec * 4.2);
+    bY = 0.32 + bob * 0.12;
+    bRx = 0.18;
+    bRy = Math.sin(timeSec * 2.2) * 0.14;
+    hRx = -0.1;
+    lAx = -1.25 + bob * 0.15;
+    lAy = 0.35;
+    lAz = 0.68;
+    rAx = -1.25 - bob * 0.15;
+    rAy = -0.35;
+    rAz = -0.68;
+    lLx = -0.35;
+    lLz = 0.14;
+    rLx = 0.25;
+    rLz = -0.14;
+  } else if (clip === 'TitanLeap') {
+    const roar = Math.sin(timeSec * 7.5);
+    bY = 0.16;
+    bRx = 0.28;
+    hRx = -0.22;
+    lAx = -2.1 + roar * 0.12;
+    lAz = 0.56;
+    rAx = -2.1 - roar * 0.12;
+    rAz = -0.56;
+    lLx = -0.82;
+    lLz = 0.24;
+    rLx = 0.56;
+    rLz = -0.24;
+  } else if (clip === 'ShieldGlide') {
+    const sway = Math.sin(timeSec * 6.5);
+    bY = 0.18 + sway * 0.05;
+    bRx = 0.68;
+    bRy = -0.18;
+    bRz = sway * 0.08;
+    hRx = -0.44;
+    lAx = -1.65;
+    lAy = 0.25;
+    lAz = 0.42;
+    rAx = 0.58;
+    rAz = -0.38;
+    lLx = -0.48;
+    lLz = 0.12;
+    rLx = 0.62;
+    rLz = -0.12;
   } else if (clip === 'SkillCast') {
     const pulse = Math.sin(timeSec * 16) * 0.08;
     bY = 0.14;
@@ -1720,18 +1804,40 @@ export function animateCharacterRig(rig: CharacterRig, clip: AnimationClipName, 
     } else if (clip === 'Dance') {
       targetHairRx = Math.sin(timeSec * 14) * 0.22;
       targetHairRz = Math.cos(timeSec * 10.5) * 0.28;
-    } else if (clip === 'Jump' || clip === 'Fall' || clip === 'HeroDrop') {
-      targetHairRx = clip === 'Jump' ? -0.22 : 0.24;
+    } else if (
+      clip === 'Jump' ||
+      clip === 'Fall' ||
+      clip === 'HeroDrop' ||
+      clip === 'JetFly' ||
+      clip === 'HammerFly' ||
+      clip === 'Levitate' ||
+      clip === 'TitanLeap' ||
+      clip === 'ShieldGlide'
+    ) {
+      targetHairRx = clip === 'Jump' || clip === 'TitanLeap' ? -0.22 : 0.24;
       targetHairRz = Math.sin(timeSec * 10) * 0.1;
     }
     rig.hairGroup.rotation.x = THREE.MathUtils.damp(rig.hairGroup.rotation.x, targetHairRx, 14, safeDt);
     rig.hairGroup.rotation.z = THREE.MathUtils.damp(rig.hairGroup.rotation.z, targetHairRz, 14, safeDt);
   }
   if (rig.scarfGroup) {
-    const isFast = clip === 'Ride' || clip === 'Run' || clip === 'WebSwing' || clip === 'HeroDrop';
-    const speedFreq = clip === 'Ride' || clip === 'HeroDrop' ? 18 : isFast ? 13 : 3.2;
+    const isFlight =
+      clip === 'JetFly' ||
+      clip === 'HammerFly' ||
+      clip === 'Levitate' ||
+      clip === 'ShieldGlide' ||
+      clip === 'TitanLeap';
+    const isFast = clip === 'Ride' || clip === 'Run' || clip === 'WebSwing' || clip === 'HeroDrop' || isFlight;
+    const speedFreq = clip === 'Ride' || clip === 'HeroDrop' || isFlight ? 18 : isFast ? 13 : 3.2;
     const amp = isFast ? 0.24 : 0.085;
-    const baseRx = clip === 'HeroDrop' ? 0.65 : clip === 'Ride' ? 0.44 : clip === 'Run' || clip === 'WebSwing' ? 0.28 : 0.06;
+    const baseRx =
+      clip === 'HeroDrop' || clip === 'JetFly' || clip === 'HammerFly'
+        ? 0.68
+        : clip === 'Ride' || clip === 'ShieldGlide' || clip === 'Levitate'
+          ? 0.46
+          : clip === 'Run' || clip === 'WebSwing'
+            ? 0.28
+            : 0.06;
     const targetScarfRx = baseRx + Math.sin(timeSec * speedFreq) * amp;
     const targetScarfRy = Math.cos(timeSec * (speedFreq * 0.65)) * amp * 1.15;
     rig.scarfGroup.rotation.x = THREE.MathUtils.damp(rig.scarfGroup.rotation.x, targetScarfRx, 12, safeDt);
@@ -3404,6 +3510,364 @@ function buildDokterStrenParts(
   bodyPivot.add(head);
 
   return { head, leftArm, rightArm, leftLeg, rightLeg, scarfGroup };
+}
+
+function buildCustomMarvelHeroParts(
+  characterId: CharacterId,
+  bodyPivot: THREE.Group,
+  primaryHex: string,
+  secondaryHex: string,
+  accentHex: string,
+  isGhost: boolean
+) {
+  const isArmored =
+    characterId === 'warmachine' ||
+    characterId === 'antman' ||
+    characterId === 'wasp' ||
+    characterId === 'vision' ||
+    characterId === 'silversurf';
+  const primaryMat = makeHeroMat(
+    primaryHex,
+    isArmored ? 0.25 : 0.45,
+    characterId === 'silversurf' ? 0.88 : isArmored ? 0.55 : 0.22,
+    characterId === 'captainm' || characterId === 'silversurf' ? accentHex : undefined,
+    characterId === 'silversurf' ? 0.22 : 0,
+    isGhost
+  );
+  const secondaryMat = makeHeroMat(secondaryHex, 0.42, isArmored ? 0.45 : 0.18, undefined, 0, isGhost);
+  const glowMat = makeHeroMat(accentHex, 0.16, 0.2, accentHex, 0.9, isGhost);
+  const metalMat = makeHeroMat('#CBD5E1', 0.22, 0.82, undefined, 0, isGhost);
+  const darkMat = makeHeroMat('#0F172A', 0.65, 0.18, undefined, 0, isGhost);
+  const skinTone =
+    characterId === 'gamora'
+      ? '#16A34A'
+      : characterId === 'drax'
+        ? '#64748B'
+        : characterId === 'groot'
+          ? '#78350F'
+          : characterId === 'vision'
+            ? '#DC2626'
+            : characterId === 'silversurf'
+              ? '#E2E8F0'
+              : '#FDBA74';
+  const skinMat = makeHeroMat(skinTone, 0.55, characterId === 'silversurf' ? 0.85 : 0.08, undefined, 0, isGhost);
+
+  const scaleBody = characterId === 'groot' ? 1.15 : characterId === 'rocket' ? 0.78 : 1.0;
+  bodyPivot.scale.setScalar(scaleBody);
+
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.22, 0.74, 0);
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.22, 0.74, 0);
+  [leftLeg, rightLeg].forEach((leg) => {
+    const legUpper = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.54, 0.34), secondaryMat);
+    legUpper.position.y = -0.27;
+    legUpper.castShadow = !isGhost;
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.22, 0.4), characterId === 'starlord' ? glowMat : darkMat);
+    boot.position.set(0, -0.63, 0.02);
+    leg.add(legUpper, boot);
+  });
+  bodyPivot.add(leftLeg, rightLeg);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.82, 0.46), primaryMat);
+  torso.position.y = 1.16;
+  torso.castShadow = !isGhost;
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.14, 0.5), glowMat);
+  belt.position.y = 0.82;
+  const chestCore = new THREE.Mesh(
+    characterId === 'captainm' || characterId === 'winter'
+      ? new THREE.OctahedronGeometry(0.16, 0)
+      : new THREE.BoxGeometry(0.28, 0.22, 0.08),
+    glowMat
+  );
+  chestCore.position.set(0, 1.24, 0.24);
+  bodyPivot.add(torso, belt, chestCore);
+
+  // Scarf / Wings / Cape / Quiver / Katanas / Surfboard mount
+  const scarfGroup = new THREE.Group();
+  scarfGroup.position.set(0, 1.38, -0.25);
+  if (characterId === 'scarlet' || characterId === 'vision' || characterId === 'moonknight') {
+    const cape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 1.15, 0.06),
+      characterId === 'moonknight' ? metalMat : secondaryMat
+    );
+    cape.position.set(0, -0.45, -0.05);
+    cape.rotation.x = 0.12;
+    scarfGroup.add(cape);
+  } else if (characterId === 'falcon' || characterId === 'wasp') {
+    const wingMat = characterId === 'wasp' ? glowMat : primaryMat;
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.42, 0.05), wingMat);
+    wingL.position.set(-0.66, 0.05, -0.08);
+    wingL.rotation.set(0.08, -0.2, 0.28);
+    const wingR = wingL.clone();
+    wingR.position.x = 0.66;
+    wingR.rotation.set(0.08, 0.2, -0.28);
+    scarfGroup.add(wingL, wingR);
+  } else if (characterId === 'deadpool') {
+    [-1, 1].forEach((s) => {
+      const katana = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.05), metalMat);
+      katana.position.set(s * 0.08, 0.02, -0.04);
+      katana.rotation.z = s * 0.52;
+      scarfGroup.add(katana);
+    });
+  } else if (characterId === 'hawkeye') {
+    const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.72, 8), darkMat);
+    quiver.rotation.z = 0.35;
+    quiver.position.set(0.06, -0.06, -0.04);
+    scarfGroup.add(quiver);
+  } else if (characterId === 'warmachine') {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.62), metalMat);
+    pod.position.set(0.38, 0.28, 0.14);
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 8), glowMat);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0.38, 0.28, 0.48);
+    scarfGroup.add(pod, muzzle);
+  } else if (characterId === 'silversurf') {
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 2.05), metalMat);
+    board.position.set(0, -1.32, 0.28);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.04, 1.85), glowMat);
+    edge.position.set(0, -1.33, 0.28);
+    scarfGroup.add(board, edge);
+  } else if (characterId === 'groot') {
+    for (let b = -1; b <= 1; b += 2) {
+      const branch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.12), glowMat);
+      branch.position.set(b * 0.28, 0.24, -0.04);
+      branch.rotation.z = b * -0.4;
+      scarfGroup.add(branch);
+    }
+  }
+  bodyPivot.add(scarfGroup);
+
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.52, 1.44, 0);
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.52, 1.44, 0);
+
+  [leftArm, rightArm].forEach((arm, idx) => {
+    const useBionic = characterId === 'winter' && idx === 0;
+    const armMat = useBionic ? metalMat : primaryMat;
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.48, 0.3), armMat);
+    sleeve.position.y = -0.24;
+    sleeve.castShadow = !isGhost;
+    const hand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.2, 0.28),
+      useBionic ? metalMat : isArmored || characterId === 'deadpool' || characterId === 'spider' ? armMat : skinMat
+    );
+    hand.position.y = -0.56;
+    arm.add(sleeve, hand);
+
+    if (characterId === 'wolverine') {
+      for (let c = -1; c <= 1; c += 1) {
+        const claw = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.38, 0.05), metalMat);
+        claw.position.set(c * 0.07, -0.78, 0.12);
+        arm.add(claw);
+      }
+    } else if (characterId === 'shangchi') {
+      for (let r = 0; r < 5; r += 1) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 6, 14), glowMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = -0.14 - r * 0.09;
+        arm.add(ring);
+      }
+    } else if (characterId === 'drax' && idx === 1) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.56, 0.14), metalMat);
+      blade.position.set(0, -0.68, 0.26);
+      blade.rotation.x = Math.PI / 2.2;
+      arm.add(blade);
+    } else if (characterId === 'gamora' && idx === 1) {
+      const sword = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.96, 0.12), glowMat);
+      sword.position.set(0, -0.72, 0.42);
+      sword.rotation.x = Math.PI / 2.3;
+      arm.add(sword);
+    } else if ((characterId === 'starlord' || characterId === 'rocket') && idx === 1) {
+      const blaster = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.48), darkMat);
+      blaster.position.set(0, -0.58, 0.24);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), glowMat);
+      tip.position.set(0, -0.56, 0.49);
+      arm.add(blaster, tip);
+    } else if (characterId === 'scarlet' || characterId === 'captainm') {
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), glowMat);
+      orb.position.set(0, -0.68, 0.08);
+      arm.add(orb);
+    } else if (characterId === 'widow') {
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 10), glowMat);
+      cuff.position.y = -0.46;
+      arm.add(cuff);
+    }
+  });
+  bodyPivot.add(leftArm, rightArm);
+
+  const head = new THREE.Group();
+  head.position.set(0, 1.78, 0);
+  const fullMask =
+    characterId === 'antman' ||
+    characterId === 'wasp' ||
+    characterId === 'starlord' ||
+    characterId === 'deadpool' ||
+    characterId === 'moonknight' ||
+    characterId === 'warmachine' ||
+    characterId === 'silversurf' ||
+    characterId === 'vision';
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), fullMask ? primaryMat : skinMat);
+  skull.castShadow = !isGhost;
+  head.add(skull);
+
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.05), glowMat);
+  eyeL.position.set(-0.11, 0.04, 0.24);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.11;
+  head.add(eyeL, eyeR);
+
+  const hairGroup = new THREE.Group();
+  if (characterId === 'antman' || characterId === 'wasp') {
+    [-1, 1].forEach((s) => {
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.26, 6), metalMat);
+      ant.position.set(s * 0.2, 0.28, 0.08);
+      ant.rotation.z = -s * 0.35;
+      hairGroup.add(ant);
+    });
+  } else if (characterId === 'wolverine') {
+    [-1, 1].forEach((s) => {
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.36, 4), secondaryMat);
+      fin.position.set(s * 0.22, 0.24, 0.05);
+      fin.rotation.z = -s * 0.48;
+      hairGroup.add(fin);
+    });
+  } else if (characterId === 'scarlet') {
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.08), glowMat);
+    crown.position.set(0, 0.22, 0.23);
+    hairGroup.add(crown);
+  } else if (characterId === 'vision') {
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), secondaryMat);
+    gem.position.set(0, 0.14, 0.26);
+    hairGroup.add(gem);
+  } else if (characterId === 'rocket') {
+    [-1, 1].forEach((s) => {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.24, 5), darkMat);
+      ear.position.set(s * 0.16, 0.32, 0);
+      hairGroup.add(ear);
+    });
+  } else if (characterId === 'groot') {
+    const crownLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 0.52), glowMat);
+    crownLeaf.position.set(0, 0.28, 0);
+    hairGroup.add(crownLeaf);
+  } else {
+    const hairColor =
+      characterId === 'widow'
+        ? '#DC2626'
+        : characterId === 'gamora'
+          ? '#E879F9'
+          : characterId === 'captainm'
+            ? '#FACC15'
+            : '#18181B';
+    const topCap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.52, 0.15, 0.52),
+      fullMask ? secondaryMat : makeHeroMat(hairColor, 0.72, 0.08, undefined, 0, isGhost)
+    );
+    topCap.position.y = 0.22;
+    hairGroup.add(topCap);
+  }
+  head.add(hairGroup);
+  bodyPivot.add(head);
+
+  return { head, leftArm, rightArm, leftLeg, rightLeg, hairGroup, scarfGroup };
+}
+
+export function buildWifeNpcMesh(): CharacterRig {
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+
+  const hoverboardMount = new THREE.Group();
+  hoverboardMount.visible = false;
+  root.add(hoverboardMount);
+
+  const shieldMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1.1, 12, 10),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  shieldMesh.visible = false;
+  root.add(shieldMesh);
+
+  const jacketMat = makeMat('#EC4899', 0.48, 0.12); // Warm coral-pink jacket matching Arie
+  const shirtMat = makeMat('#FFFBEB', 0.6, 0.05);
+  const skirtJeansMat = makeMat('#1E3A8A', 0.65, 0.1);
+  const shoeMat = makeMat('#F8FAFC', 0.45, 0.15);
+  const skinMat = makeMat('#FDE68A', 0.55, 0.06);
+  const hairMat = makeMat('#451A03', 0.68, 0.08);
+  const heartMat = makeMat('#F43F5E', 0.2, 0.2, '#FB7185', 0.7);
+
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.18, 0.72, 0);
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.18, 0.72, 0);
+  [leftLeg, rightLeg].forEach((leg) => {
+    const pant = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.52, 0.27), skirtJeansMat);
+    pant.position.y = -0.26;
+    pant.castShadow = true;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.18, 0.34), shoeMat);
+    shoe.position.set(0, -0.61, 0.03);
+    leg.add(pant, shoe);
+  });
+  bodyPivot.add(leftLeg, rightLeg);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.78, 0.38), jacketMat);
+  torso.position.y = 1.14;
+  torso.castShadow = true;
+  const innerTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.72, 0.4), shirtMat);
+  innerTop.position.y = 1.14;
+  const heartBadge = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), heartMat);
+  heartBadge.position.set(0, 1.24, 0.21);
+  bodyPivot.add(torso, innerTop, heartBadge);
+
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.44, 1.4, 0);
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.44, 1.4, 0);
+  [leftArm, rightArm].forEach((arm) => {
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.24), jacketMat);
+    sleeve.position.y = -0.22;
+    sleeve.castShadow = true;
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.22), skinMat);
+    hand.position.y = -0.51;
+    arm.add(sleeve, hand);
+  });
+  bodyPivot.add(leftArm, rightArm);
+
+  const head = new THREE.Group();
+  head.position.set(0, 1.72, 0);
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.44), skinMat);
+  skull.castShadow = true;
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.04), makeMat('#0F172A', 0.4, 0.1));
+  eyeL.position.set(-0.1, 0.03, 0.22);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.1;
+  const hairGroup = new THREE.Group();
+  const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.48), hairMat);
+  hairTop.position.set(0, 0.19, 0);
+  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.16), hairMat);
+  hairBack.position.set(0, -0.08, -0.22);
+  const headband = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.5), heartMat);
+  headband.position.set(0, 0.15, 0.01);
+  hairGroup.add(hairTop, hairBack, headband);
+  head.add(skull, eyeL, eyeR, hairGroup);
+  bodyPivot.add(head);
+
+  return {
+    root,
+    bodyPivot,
+    head,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    hairGroup,
+    hoverboardMount,
+    shieldMesh,
+    mixer: null,
+    clips: new Map(),
+    activeClipName: '',
+  };
 }
 
 // ============================================================

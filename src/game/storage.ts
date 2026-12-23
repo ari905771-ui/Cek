@@ -11,6 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { ALL_CHARACTER_IDS, DEFAULT_UNLOCKED_SKIN_IDS } from './characters';
 import {
   ACHIEVEMENTS,
   calculateRankedDelta,
@@ -54,20 +55,10 @@ export function createDefaultSave(playerName = 'Sprinter'): PlayerSaveData {
     totalJumps: 0,
     totalPowerups: 0,
     selectedCharacterId: 'spider',
-    unlockedCharacters: ['runner', 'ninja', 'robot', 'fictor', 'anime', 'roblox', 'spider', 'venom', 'dokter'],
-    characterLevels: { runner: 1, ninja: 1, robot: 1, fictor: 1, anime: 1, roblox: 1, spider: 1, venom: 1, dokter: 1 },
+    unlockedCharacters: [...ALL_CHARACTER_IDS],
+    characterLevels: Object.fromEntries(ALL_CHARACTER_IDS.map((id) => [id, 1])) as Record<CharacterId, number>,
     selectedSkinId: 'spider_default',
-    unlockedSkins: [
-      'runner_default',
-      'ninja_default',
-      'robot_default',
-      'fictor_default',
-      'anime_default',
-      'roblox_default',
-      'spider_default',
-      'venom_default',
-      'dokter_default',
-    ],
+    unlockedSkins: [...DEFAULT_UNLOCKED_SKIN_IDS],
     selectedHoverboardId: 'board_sky',
     unlockedHoverboards: ['board_sky'],
     selectedPetId: null,
@@ -129,27 +120,11 @@ export function loadLocalSave(): PlayerSaveData {
     const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
     const unlockedChars = new Set<PlayerSaveData['unlockedCharacters'][number]>([
       ...(parsed.unlockedCharacters || base.unlockedCharacters),
-      'runner',
-      'ninja',
-      'robot',
-      'fictor',
-      'anime',
-      'roblox',
-      'spider',
-      'venom',
-      'dokter',
+      ...ALL_CHARACTER_IDS,
     ]);
     const unlockedSkins = new Set<string>([
       ...(parsed.unlockedSkins || base.unlockedSkins),
-      'runner_default',
-      'ninja_default',
-      'robot_default',
-      'fictor_default',
-      'anime_default',
-      'roblox_default',
-      'spider_default',
-      'venom_default',
-      'dokter_default',
+      ...DEFAULT_UNLOCKED_SKIN_IDS,
     ]);
     return {
       ...base,
@@ -379,8 +354,7 @@ export async function pullPlayerCloudSave(current: PlayerSaveData): Promise<Play
     if (!snap.exists()) return current;
     const data = snap.data() as Record<string, unknown>;
     const charIdRaw = typeof data.selectedCharacterId === 'string' ? data.selectedCharacterId : 'runner';
-    const validChars: CharacterId[] = ['runner', 'ninja', 'robot', 'fictor', 'anime', 'roblox', 'spider', 'venom', 'dokter'];
-    const charId: CharacterId = validChars.includes(charIdRaw as CharacterId)
+    const charId: CharacterId = ALL_CHARACTER_IDS.includes(charIdRaw as CharacterId)
       ? (charIdRaw as CharacterId)
       : 'runner';
     const merged: PlayerSaveData = {
@@ -416,8 +390,7 @@ export async function fetchGlobalLeaderboard(): Promise<LeaderboardRow[]> {
     return snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
       const rawChar = typeof data.characterId === 'string' ? data.characterId : 'runner';
-      const validChars: CharacterId[] = ['runner', 'ninja', 'robot', 'fictor', 'anime', 'roblox', 'spider', 'venom', 'dokter'];
-      const characterId: CharacterId = validChars.includes(rawChar as CharacterId)
+      const characterId: CharacterId = ALL_CHARACTER_IDS.includes(rawChar as CharacterId)
         ? (rawChar as CharacterId)
         : 'runner';
       const rp = typeof data.rankPoints === 'number' ? data.rankPoints : 0;

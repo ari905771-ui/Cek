@@ -641,6 +641,55 @@ class RunnerDashAudioEngine {
     });
   }
 
+  public playReelStop(colIndex = 0) {
+    const v = this.sfxGain * 0.65;
+    if (v <= 0.002) return;
+    const base = 140 + colIndex * 24;
+    this.playTone(base, 0.06, 'sine', v * 0.75, base * 0.55);
+    this.playNoiseBurst(1600 + colIndex * 180, 'bandpass', 2.0, 0.04, v * 0.55, 750);
+  }
+
+  public playTileShatter(cascadeStep = 1) {
+    const v = this.sfxGain * 0.95;
+    if (v <= 0.002) return;
+    const stepMult = Math.min(1.65, 1 + (Math.max(1, cascadeStep) - 1) * 0.14);
+    // Crisp jade/crystal crack + cascade chime climbing with multiplier
+    this.playNoiseBurst(3200 * stepMult, 'highpass', 1.6, 0.11, v * 1.15, 1200);
+    this.playNoiseBurst(1900 * stepMult, 'bandpass', 2.4, 0.14, v * 0.85, 680, 0.025);
+    this.playTone(587.33 * stepMult, 0.13, 'triangle', v * 0.7, 783.99 * stepMult, 0.01);
+    this.playTone(880 * stepMult, 0.18, 'sine', v * 0.65, 1174.66 * stepMult, 0.055);
+  }
+
+  public playDragonScatter() {
+    const v = this.sfxGain * 1.1;
+    if (v <= 0.002) return;
+    this.playDragonRoar();
+    const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.51];
+    notes.forEach((n, i) => {
+      this.playTone(n, 0.3, 'triangle', v * 0.72, undefined, 0.08 + i * 0.075);
+    });
+  }
+
+  public playBigWin() {
+    const v = this.sfxGain * 1.15;
+    if (v <= 0.002) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    notes.forEach((n, i) => {
+      this.playTone(n, 0.28, 'triangle', v * 0.8, undefined, i * 0.09);
+    });
+    this.speakDubbingId('Big Win! Luar biasa!');
+  }
+
+  public playSuperWin() {
+    const v = this.sfxGain * 1.25;
+    if (v <= 0.002) return;
+    const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1318.5, 1567.98, 2093.0];
+    notes.forEach((n, i) => {
+      this.playTone(n, 0.32, 'triangle', v * 0.85, undefined, i * 0.075);
+    });
+    this.speakDubbingId('Super Win! Jackpot Mahjong Naga!');
+  }
+
   public playPowerAura() {
     const v = this.sfxGain * 0.95;
     if (v <= 0.002) return;
@@ -785,6 +834,156 @@ class RunnerDashAudioEngine {
         this.playTone(880, 0.25, 'sine', v * 0.7, undefined, 0.06);
         this.playTone(1174.66, 0.34, 'triangle', v * 0.75, undefined, 0.12);
         this.playNoiseBurst(1600, 'bandpass', 1.2, 0.32, v * 0.65, 2900, 0.02);
+        break;
+      case 'antman':
+      case 'wasp':
+        this.playTone(720, 0.14, 'sine', v * 0.8, 280, 0);
+        this.playTone(1040, 0.18, 'triangle', v * 0.65, 1480, 0.05);
+        this.playNoiseBurst(2600, 'bandpass', 2.0, 0.18, v * 0.8, 950, 0.02);
+        break;
+      case 'falcon':
+      case 'warmachine':
+      case 'rocket':
+        this.playTone(220, 0.18, 'triangle', v * 0.9, 680, 0);
+        this.playNoiseBurst(1800, 'bandpass', 1.1, 0.34, v * 1.15, 420, 0.03);
+        this.playTone(110, 0.32, 'sine', v * 0.85, 42, 0.08);
+        break;
+      case 'winter':
+      case 'drax':
+      case 'gamora':
+      case 'wolverine':
+      case 'deadpool':
+        this.playNoiseBurst(3100, 'bandpass', 2.3, 0.12, v * 1.05, 1100, 0);
+        this.playNoiseBurst(3400, 'bandpass', 2.3, 0.12, v * 1.0, 1250, 0.09);
+        this.playTone(170, 0.24, 'triangle', v * 0.9, 58, 0.04);
+        break;
+      case 'hawkeye':
+      case 'widow':
+      case 'moonknight':
+        this.playTone(960, 0.12, 'sine', v * 0.75, 420, 0);
+        this.playNoiseBurst(2700, 'bandpass', 2.0, 0.2, v * 0.95, 980, 0.02);
+        this.playTone(540, 0.22, 'triangle', v * 0.65, 880, 0.07);
+        break;
+      case 'scarlet':
+      case 'vision':
+      case 'captainm':
+      case 'silversurf':
+        this.playTone(440, 0.28, 'sine', v * 0.85, 1180, 0);
+        this.playTone(660, 0.34, 'triangle', v * 0.7, 320, 0.06);
+        this.playNoiseBurst(1400, 'bandpass', 1.2, 0.38, v * 0.95, 2900, 0.02);
+        break;
+      case 'groot':
+        this.playAsphaltSlam(1.2);
+        this.playNoiseBurst(620, 'bandpass', 1.5, 0.28, v * 0.9, 240, 0.03);
+        break;
+      case 'starlord':
+      case 'shangchi':
+        this.playTone(523.25, 0.18, 'triangle', v * 0.8, 987.77, 0);
+        this.playTone(783.99, 0.24, 'sine', v * 0.75, 587.33, 0.08);
+        this.playNoiseBurst(2000, 'bandpass', 1.6, 0.22, v * 0.85, 760, 0.02);
+        break;
+    }
+  }
+
+  public playHeroFlight(charId: CharacterId) {
+    const v = this.sfxGain * 1.05;
+    if (v <= 0.002) return;
+    switch (charId) {
+      case 'spider':
+        this.playWebSwing();
+        break;
+      case 'fictor':
+        // Energetic parkour vault whoosh + sneaker burst
+        this.playNoiseBurst(780, 'bandpass', 0.9, 0.28, v * 0.95, 2100, 0);
+        this.playTone(220, 0.18, 'triangle', v * 0.65, 520, 0);
+        break;
+      case 'roblox':
+        // Metallic shield aero-glide hum + boost
+        this.playTone(390, 0.28, 'sine', v * 0.6, 740, 0);
+        this.playNoiseBurst(950, 'bandpass', 1.2, 0.32, v * 0.85, 2200, 0.02);
+        break;
+      case 'runner':
+        // Colossal Titan takeoff shockwave boom
+        this.playAsphaltSlam(1.1);
+        this.playNoiseBurst(380, 'bandpass', 0.8, 0.45, v * 1.05, 1100, 0.04);
+        break;
+      case 'robot':
+        // Arc-jet afterburner ignition + plasma thrust
+        this.playTone(165, 0.22, 'sine', v * 0.8, 680, 0);
+        this.playTone(330, 0.48, 'triangle', v * 0.6, 480, 0.06);
+        this.playNoiseBurst(1100, 'bandpass', 0.9, 0.65, v * 1.05, 2600, 0);
+        break;
+      case 'venom':
+        // Symbiote wing snap + shadowy swoop
+        this.playTone(96, 0.3, 'triangle', v * 0.9, 44, 0);
+        this.playNoiseBurst(620, 'bandpass', 1.1, 0.46, v * 1.05, 1750, 0.02);
+        break;
+      case 'anime':
+        // Mjolnir spin-up + thunder launch
+        this.playTone(540, 0.2, 'sine', v * 0.6, 1280, 0);
+        this.playNoiseBurst(2600, 'highpass', 1.3, 0.14, v * 0.95, 1100, 0);
+        this.playNoiseBurst(440, 'lowpass', 0.85, 0.5, v * 1.0, 180, 0.04);
+        break;
+      case 'ninja':
+        // Kinetic vibranium dash + feline wind slice
+        this.playNoiseBurst(1600, 'bandpass', 1.8, 0.24, v * 0.9, 3100, 0);
+        this.playTone(310, 0.2, 'sine', v * 0.65, 780, 0);
+        break;
+      case 'dokter':
+        // Levitation cloak golden shimmer + cosmic wind
+        this.playTone(523.25, 0.28, 'sine', v * 0.55, 783.99, 0);
+        this.playTone(783.99, 0.32, 'sine', v * 0.5, 1046.5, 0.08);
+        this.playNoiseBurst(740, 'bandpass', 1.0, 0.45, v * 0.7, 1950, 0.02);
+        break;
+      case 'antman':
+        this.playTone(640, 0.16, 'sine', v * 0.65, 240, 0);
+        this.playNoiseBurst(1100, 'bandpass', 1.3, 0.3, v * 0.85, 2400, 0.04);
+        break;
+      case 'wasp':
+      case 'falcon':
+        this.playNoiseBurst(920, 'bandpass', 1.5, 0.42, v * 0.95, 2500, 0);
+        this.playTone(460, 0.24, 'sine', v * 0.55, 920, 0.02);
+        break;
+      case 'winter':
+      case 'hawkeye':
+      case 'widow':
+        this.playNoiseBurst(2100, 'bandpass', 1.9, 0.22, v * 0.95, 860, 0);
+        this.playTone(360, 0.22, 'triangle', v * 0.65, 720, 0.03);
+        break;
+      case 'scarlet':
+      case 'vision':
+        this.playTone(493.88, 0.34, 'sine', v * 0.65, 880, 0);
+        this.playNoiseBurst(680, 'bandpass', 1.0, 0.48, v * 0.75, 1850, 0.02);
+        break;
+      case 'warmachine':
+      case 'starlord':
+      case 'rocket':
+        this.playTone(185, 0.24, 'sine', v * 0.8, 690, 0);
+        this.playNoiseBurst(1050, 'bandpass', 0.95, 0.58, v * 1.0, 2450, 0);
+        break;
+      case 'groot':
+      case 'drax':
+        this.playAsphaltSlam(0.95);
+        this.playNoiseBurst(420, 'bandpass', 0.9, 0.4, v * 0.95, 1200, 0.03);
+        break;
+      case 'gamora':
+      case 'wolverine':
+      case 'deadpool':
+        this.playNoiseBurst(1400, 'bandpass', 1.6, 0.26, v * 0.95, 2900, 0);
+        this.playTone(290, 0.2, 'triangle', v * 0.7, 740, 0);
+        break;
+      case 'captainm':
+      case 'shangchi':
+        this.playTone(440, 0.26, 'sine', v * 0.7, 1174.66, 0);
+        this.playNoiseBurst(1300, 'bandpass', 1.1, 0.52, v * 0.95, 2800, 0.02);
+        break;
+      case 'moonknight':
+        this.playTone(392, 0.26, 'sine', v * 0.6, 659.25, 0);
+        this.playNoiseBurst(820, 'bandpass', 1.1, 0.42, v * 0.8, 1900, 0.02);
+        break;
+      case 'silversurf':
+        this.playTone(659.25, 0.36, 'sine', v * 0.75, 1318.5, 0);
+        this.playNoiseBurst(1800, 'bandpass', 1.4, 0.55, v * 0.85, 3400, 0.02);
         break;
     }
   }
