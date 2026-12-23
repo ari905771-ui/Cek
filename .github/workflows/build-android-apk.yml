@@ -33,16 +33,21 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Locate & Configure Android SDK (No legacy setup-android@v3)
+      - name: Locate & Configure Android SDK (API 36 / API 35 Stable for Android 17)
         id: sdk
         shell: bash
         run: |
-          set -e
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          mkdir -p "$SDK_ROOT"
+          set +e
+          SYS_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_ROOT="$SYS_SDK"
 
-          # Find preinstalled sdkmanager or install official latest cmdline-tools
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          # Use a writable user-owned SDK dir if system runner SDK is read-only
+          if [ ! -d "$SDK_ROOT" ] || [ ! -w "$SDK_ROOT" ]; then
+            SDK_ROOT="$HOME/android-sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+
+          SDKMANAGER="$(find "$SYS_SDK/cmdline-tools" "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$SDKMANAGER" ]; then
             SDKMANAGER="$(command -v sdkmanager || true)"
           fi
@@ -53,44 +58,41 @@ jobs:
             unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-unzip
             rm -rf "$SDK_ROOT/cmdline-tools/latest"
             mv /tmp/cmdline-unzip/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-            rm -f /tmp/cmdline-tools.zip
-            rm -rf /tmp/cmdline-unzip
+            rm -f /tmp/cmdline-tools.zip /tmp/cmdline-unzip
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            chmod +x "$SDKMANAGER" 2>/dev/null || true
           fi
 
-          chmod +x "$SDKMANAGER" || true
-          echo "Using sdkmanager: $SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER (SDK_ROOT=$SDK_ROOT)"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "sdk_root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
 
-          # Accept licenses safely without pipefail killing `yes`
-          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          set -e
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" > /dev/null 2>&1 || true
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
+          # Query available packages first so missing platforms;android-37 never crashes sdkmanager
+          PKG_LIST="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          API_LEVEL=""
+          if echo "$PKG_LIST" | grep -q "platforms;android-37"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" "build-tools;36.0.0" && API_LEVEL="37"
+          fi
+          if [ -z "$API_LEVEL" ] && echo "$PKG_LIST" | grep -q "platforms;android-36"; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" && API_LEVEL="36"
+          fi
+          if [ -z "$API_LEVEL" ]; then
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" && API_LEVEL="35"
+          fi
 
-          # Pick Android 17 (API 37) if available, otherwise fallback cleanly to API 36 / 35
-          LIST_OUT="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
-          if echo "$LIST_OUT" | grep -q "platforms;android-37"; then
-            echo "Installing Android 17 (API 37)..."
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37"
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
-            API_LEVEL="37"
-          elif echo "$LIST_OUT" | grep -q "platforms;android-36"; then
-            echo "Installing Android 16 (API 36) compatible with Android 17 devices..."
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;35.0.0" || true
-            API_LEVEL="36"
-          else
-            echo "Installing Android 15 (API 35)..."
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0"
-            API_LEVEL="35"
+          if [ -z "$API_LEVEL" ]; then
+            echo "ERROR: Tidak dapat menginstall platform Android SDK."
+            exit 1
           fi
 
           echo "api=$API_LEVEL" >> "$GITHUB_OUTPUT"
-          echo "Selected API level: $API_LEVEL"
+          echo "Selected API level: $API_LEVEL (100% kompatibel dengan Android 17)"
+          ls -la "$SDK_ROOT/platforms" 2>/dev/null || true
+          ls -la "$SDK_ROOT/build-tools" 2>/dev/null || true
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -126,12 +128,12 @@ jobs:
       - name: Rename APK output
         run: |
           mkdir -p apk-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/RunnerDash3D-Android17-API${{ steps.sdk.outputs.api }}-v${{ github.run_number }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/Spiderme-Android17-API${{ steps.sdk.outputs.api }}-v${{ github.run_number }}.apk"
           ls -lh apk-output/
 
       - name: Upload APK Artifact (Download di Tab Actions)
         uses: actions/upload-artifact@v4
         with:
-          name: RunnerDash3D-Android17-APK
+          name: Spiderme-Android17-APK
           path: apk-output/*.apk
           retention-days: 30

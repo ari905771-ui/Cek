@@ -97,7 +97,7 @@ function findMainActivity(dir) {
 
 const mainJavaPath = findMainActivity(path.join(androidDir, 'app', 'src', 'main', 'java'));
 if (mainJavaPath) {
-  let pkg = 'com.runnerdash3d.ultimate';
+  let pkg = 'com.spiderme.com';
   const orig = fs.readFileSync(mainJavaPath, 'utf8');
   const m = orig.match(/package\s+([a-zA-Z0-9_.]+);/);
   if (m) pkg = m[1];
@@ -149,8 +149,32 @@ public class MainActivity extends BridgeActivity {
   console.log(`Updated ${path.relative(rootDir, mainJavaPath)} (immersive fullscreen + audio autoplay).`);
 }
 
-// 5. Copy launcher icons from public/pwa-512x512.png into mipmap-* folders
+// 5. Force APK launcher display name to "Spiderme"
 const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+const stringsPath = path.join(resDir, 'values', 'strings.xml');
+if (fs.existsSync(stringsPath)) {
+  const stringsXml = `<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Spiderme</string>
+    <string name="title_activity_main">Spiderme</string>
+    <string name="package_name">com.spiderme.com</string>
+    <string name="custom_url_scheme">com.spiderme.com</string>
+</resources>
+`;
+  fs.writeFileSync(stringsPath, stringsXml, 'utf8');
+  console.log('Updated strings.xml -> Spiderme');
+}
+
+// Set adaptive icon background to deep Spiderme navy
+const bgColorPath = path.join(resDir, 'values', 'ic_launcher_background.xml');
+fs.mkdirSync(path.dirname(bgColorPath), { recursive: true });
+fs.writeFileSync(
+  bgColorPath,
+  `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#081128</color>\n</resources>\n`,
+  'utf8'
+);
+
+// 6. Copy Spiderme launcher icons from public/pwa-512x512.png into mipmap-* folders
 const iconSrc = path.join(rootDir, 'public', 'pwa-512x512.png');
 if (fs.existsSync(resDir) && fs.existsSync(iconSrc)) {
   const mipmapDirs = fs
@@ -162,5 +186,5 @@ if (fs.existsSync(resDir) && fs.existsSync(iconSrc)) {
     fs.copyFileSync(iconSrc, path.join(targetDir, 'ic_launcher_round.png'));
     fs.copyFileSync(iconSrc, path.join(targetDir, 'ic_launcher_foreground.png'));
   }
-  console.log(`Copied app launcher icon to ${mipmapDirs.length} mipmap folders.`);
+  console.log(`Copied Spiderme launcher icon to ${mipmapDirs.length} mipmap folders.`);
 }

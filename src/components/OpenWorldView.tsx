@@ -7,6 +7,7 @@ import {
   Bike,
   Car,
   CheckCircle2,
+  Clock,
   Coins,
   Crosshair,
   Dumbbell,
@@ -14,26 +15,31 @@ import {
   Footprints,
   Gauge,
   Heart,
-  Home,
+  Lightbulb,
   Plane,
   RotateCcw,
+  Settings,
   Shirt,
   SkipForward,
   Smile,
   Sparkles,
+  Swords,
   Target,
   Users,
   Volume2,
   Wifi,
   WifiOff,
+  Wind,
   X,
 } from 'lucide-react';
 import { ArcadeHallModal } from './ArcadeHallModal';
 import { ClothingShopModal } from './ClothingShopModal';
 import { audioEngine } from '../game/audio';
+import { CHARACTERS, SKINS } from '../game/characters';
 import { OpenWorldCityEngine, type OpenWorldHudSnapshot } from '../game/openWorldEngine';
 import {
   WORLD_EMOTES,
+  type CharacterId,
   type NetworkMode,
   type PlayerSaveData,
   type WorldPlayerState,
@@ -59,7 +65,7 @@ interface OpenWorldViewProps {
     coins: number;
   }) => void;
   onBroadcastEmote: (emoji: string, isDance: boolean) => void;
-  onExitToMenu: () => void;
+  onOpenSettings: () => void;
 }
 
 export function OpenWorldView({
@@ -73,7 +79,7 @@ export function OpenWorldView({
   onCoinEarned,
   onBroadcastState,
   onBroadcastEmote,
-  onExitToMenu,
+  onOpenSettings,
 }: OpenWorldViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<OpenWorldCityEngine | null>(null);
@@ -81,10 +87,12 @@ export function OpenWorldView({
   const [shopOpen, setShopOpen] = useState(false);
   const [arcadeOpen, setArcadeOpen] = useState(false);
   const [missionOpen, setMissionOpen] = useState(false);
+  const [heroOpen, setHeroOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [hud, setHud] = useState<OpenWorldHudSnapshot>({
     vehicle: 'foot',
+    activeCharId: save.selectedCharacterId,
     districtName: 'Grove Street',
     speedKmh: 0,
     altitudeM: 0,
@@ -97,23 +105,36 @@ export function OpenWorldView({
     playerYaw: Math.PI,
     onlineCount: 1,
     fps: 60,
-    isSpiderMode: false,
+    clockTimeStr: '16:15',
+    timePeriodLabel: 'Sore',
+    isSpiderMode: save.selectedCharacterId === 'spider',
+    isVenomMode: save.selectedCharacterId === 'venom',
+    isSkySwinging: false,
+    isLampZipping: false,
+    isPerchedOnLamp: false,
+    hasNearLamp: false,
+    combatRedFlash: 0,
     playerHp: 100,
     playerMaxHp: 100,
     heroLevel: 1,
     heroPower: 25,
-    cutscenePhase: 'intro',
+    cutscenePhase: 'walk_buy',
     cutsceneCaption: '',
     missionStep: 0,
     missionTitle: 'Misi 1: Toko Baju',
-    missionHint: 'Ikuti panah emas ke TOKO BAJU & coba ganti skin!',
+    missionHint: 'Ikuti panah emas ke TOKO BAJU & coba skin!',
     trainingHits: 0,
+    ninjasDefeated: 0,
+    ninjasTarget: 5,
+    commanderDefeated: false,
     bossHp: 500,
     bossMaxHp: 500,
     bossDefeated: false,
     nearBoss: false,
     radarVehicles: [],
     radarPeers: [],
+    radarEnemies: [],
+    radarAllies: [],
     radarMission: null,
   });
 
@@ -151,11 +172,18 @@ export function OpenWorldView({
     }
   }, [worldPeers, networkMode]);
 
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.applyGraphicsSettings(save.settings);
+    }
+  }, [save.settings]);
+
   const openShop = () => {
     audioEngine.unlock();
     audioEngine.playButtonClick();
     setArcadeOpen(false);
     setMissionOpen(false);
+    setHeroOpen(false);
     setEmoteOpen(false);
     setShopOpen(true);
     engineRef.current?.notifyShopOpened();
@@ -166,11 +194,31 @@ export function OpenWorldView({
     audioEngine.playButtonClick();
     setShopOpen(false);
     setMissionOpen(false);
+    setHeroOpen(false);
     setEmoteOpen(false);
     setArcadeOpen(true);
   };
 
-  const toRadarPct = (coord: number) => Math.max(4, Math.min(96, ((coord + 200) / 400) * 100));
+  const switchHeroLive = (charId: CharacterId) => {
+    audioEngine.unlock();
+    audioEngine.playPowerAura();
+    const preferredSkin =
+      SKINS.find((s) => s.characterId === charId && save.unlockedSkins.includes(s.id)) ||
+      SKINS.find((s) => s.characterId === charId);
+    const skinId = preferredSkin ? preferredSkin.id : `${charId}_default`;
+    engineRef.current?.applyCharacterSkin(charId, skinId);
+    onUpdateSave({
+      ...save,
+      selectedCharacterId: charId,
+      selectedSkinId: skinId,
+    });
+    setHeroOpen(false);
+  };
+
+  const toRadarX = (x: number) => Math.max(3, Math.min(97, ((x + 300) / 560) * 100));
+  const toRadarZ = (z: number) => Math.max(3, Math.min(97, ((z + 280) / 560) * 100));
+
+  const activeHeroDef = CHARACTERS.find((c) => c.id === hud.activeCharId) || CHARACTERS[0];
 
   const vehicleButtons: Array<{ kind: WorldVehicleKind; label: string; icon: typeof Car }> = [
     { kind: 'foot', label: 'Kaki', icon: Footprints },
@@ -185,6 +233,16 @@ export function OpenWorldView({
     <div className="relative h-full w-full overflow-hidden bg-sky-900 select-none">
       <div ref={containerRef} className="h-full w-full touch-none" />
 
+      {/* SMOOTH RED COMBAT FLASH VIGNETTE (Zero Strobe) */}
+      <div
+        className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-75"
+        style={{
+          opacity: Math.min(0.62, hud.combatRedFlash * 0.62),
+          background:
+            'radial-gradient(circle at center, rgba(220,38,38,0) 38%, rgba(220,38,38,0.42) 76%, rgba(185,28,28,0.85) 100%)',
+        }}
+      />
+
       {/* EVENT TOAST */}
       {toastMsg && (
         <div className="pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded-xl border border-amber-400/60 bg-slate-950/92 px-3.5 py-1.5 text-center text-xs font-extrabold text-amber-200 shadow-2xl">
@@ -192,18 +250,24 @@ export function OpenWorldView({
         </div>
       )}
 
-      {/* OPENING SPIDER-BITE CUTSCENE SUBTITLE & SKIP */}
+      {/* OPENING MOVIE-STYLE STORE CUTSCENE & ASPHALT SLAM */}
       {isCutscene && (
         <div className="pointer-events-auto absolute inset-x-0 bottom-3 z-30 flex flex-col items-center gap-2 px-3 sm:bottom-5">
           <div className="max-w-xl rounded-2xl border-2 border-amber-400/70 bg-slate-950/92 px-4 py-2.5 text-center shadow-2xl">
             <div className="mb-0.5 text-[10px] font-black uppercase tracking-wider text-sky-300">
-              {hud.cutscenePhase === 'intro'
-                ? 'Awal Cerita Kota 3D'
-                : hud.cutscenePhase === 'spider_drop'
-                  ? 'Gigitan Laba-Laba Misterius!'
-                  : hud.cutscenePhase === 'bite_cough'
-                    ? 'Batuk & Reaksi Kekuatan...'
-                    : 'Transformasi Spider-Hero!'}
+              {hud.cutscenePhase === 'walk_buy'
+                ? 'Adegan 1 • Depan Store Grove Street'
+                : hud.cutscenePhase === 'eat_drink'
+                  ? 'Adegan 2 • Burger & Minuman Soda'
+                  : hud.cutscenePhase === 'spider_burger'
+                    ? 'Adegan 3 • Laba-Laba di Dalam Burger!'
+                    : hud.cutscenePhase === 'vomit_faint'
+                      ? 'Adegan 4 • Reaksi Kuat & Pingsan!'
+                      : hud.cutscenePhase === 'wake_up'
+                        ? 'Adegan 5 • Fictor Geng Arie Berubah Spiderme!'
+                        : hud.cutscenePhase === 'hero_drop'
+                          ? 'Adegan 6 • Terjun Bebas Dari Atas Gedung!'
+                          : 'Adegan 7 • Hantaman Retak Aspal Spiderme!'}
             </div>
             <p className="font-display text-sm font-black text-white sm:text-base">{hud.cutsceneCaption}</p>
           </div>
@@ -221,13 +285,232 @@ export function OpenWorldView({
         </div>
       )}
 
-      {/* TOP BAR (All buttons labeled clearly, zero overlap on short landscape phones!) */}
+      {/* TOP BAR (GTA SA Radar Top-Left + Non-Overlapping Status, Mission, Vehicle & Hero Controls) */}
       {!isCutscene && (
         <>
-          <div className="pointer-events-none absolute inset-x-2 top-1.5 z-20 flex flex-wrap items-start justify-between gap-1.5 sm:inset-x-3 sm:top-2">
-            {/* TOP LEFT: Stats + Labeled Vehicle & Spider Buttons */}
-            <div className="flex flex-col gap-1">
-              <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+          <div className="pointer-events-none absolute inset-x-1.5 top-1.5 z-20 flex items-start justify-between gap-2 sm:inset-x-3 sm:top-2">
+            {/* TOP LEFT: GTA SA Square Radar + HP Bar + Compact Stats + Non-Overlapping Mission Card */}
+            <div className="flex min-w-0 items-start gap-1.5 sm:gap-2">
+              <div className="flex shrink-0 flex-col gap-1">
+                <div className="relative h-16 w-16 overflow-hidden rounded-lg border-2 border-white/45 bg-emerald-950/95 shadow-lg sm:h-20 sm:w-20">
+                  {/* Ocean + Pulau Mercusuar + Jembatan Pantai + Beach + Canal + Jembatan Kota + Roads */}
+                  <div className="absolute inset-y-0 left-0 w-[31.5%] bg-sky-600/85" />
+                  <div className="absolute left-[6%] top-[48%] h-[12%] w-[11%] rounded-full bg-emerald-600 ring-1 ring-amber-300/80" />
+                  <div className="absolute left-[16%] top-[53%] h-[2.5%] w-[16%] bg-amber-400/95" />
+                  <div className="absolute inset-y-0 left-[31.5%] w-[5.5%] bg-amber-300/80" />
+                  <div className="absolute inset-y-0 left-[38%] w-[4.2%] bg-sky-600/85" />
+                  <div className="absolute left-[36%] top-[38%] h-[2.5%] w-[8%] bg-slate-300/90" />
+                  <div className="absolute left-[36%] top-[49.5%] h-[2.5%] w-[8%] bg-slate-300/90" />
+                  <div className="absolute inset-y-0 left-[52.5%] w-[3.2%] bg-slate-700" />
+                  <div className="absolute inset-x-0 top-[49.5%] h-[3.2%] bg-slate-700" />
+                  <span className="absolute left-1/2 top-0.5 -translate-x-1/2 rounded bg-slate-950/85 px-1 text-[8px] font-black text-white">
+                    N
+                  </span>
+                  {hud.radarMission && (
+                    <div
+                      className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-yellow-300"
+                      style={{ left: `${toRadarX(hud.radarMission.x)}%`, top: `${toRadarZ(hud.radarMission.z)}%` }}
+                    />
+                  )}
+                  {hud.radarVehicles.map((v, i) => (
+                    <div
+                      key={i}
+                      className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-sm ${
+                        v.kind === 'car' ? 'bg-sky-300' : v.kind === 'cross' ? 'bg-orange-400' : 'bg-yellow-300'
+                      }`}
+                      style={{ left: `${toRadarX(v.x)}%`, top: `${toRadarZ(v.z)}%` }}
+                    />
+                  ))}
+                  {hud.radarAllies.map((a, i) => (
+                    <div
+                      key={`ally-${i}`}
+                      className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-cyan-400 ring-1 ring-white/80"
+                      style={{ left: `${toRadarX(a.x)}%`, top: `${toRadarZ(a.z)}%` }}
+                    />
+                  ))}
+                  {hud.radarEnemies.map((e, i) => (
+                    <div
+                      key={i}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-black/60 ${
+                        e.isBoss ? 'h-2.5 w-2.5 bg-orange-400' : 'h-1.5 w-1.5 bg-red-500'
+                      }`}
+                      style={{ left: `${toRadarX(e.x)}%`, top: `${toRadarZ(e.z)}%` }}
+                    />
+                  ))}
+                  {hud.radarPeers.map((p, i) => (
+                    <div
+                      key={i}
+                      className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fuchsia-400 ring-1 ring-white"
+                      style={{ left: `${toRadarX(p.x)}%`, top: `${toRadarZ(p.z)}%` }}
+                    />
+                  ))}
+                  {/* Player marker */}
+                  <div
+                    className="absolute h-3 w-3 rounded-full bg-white ring-2 ring-amber-400"
+                    style={{
+                      left: `${toRadarX(hud.playerX)}%`,
+                      top: `${toRadarZ(hud.playerZ)}%`,
+                      transform: `translate(-50%, -50%) rotate(${-hud.playerYaw}rad)`,
+                    }}
+                  />
+                </div>
+                {/* GTA SA HP Bar directly under radar */}
+                <div className="h-2 w-16 overflow-hidden rounded-full border border-white/35 bg-slate-950/90 sm:w-20">
+                  <div
+                    className="h-full bg-gradient-to-r from-red-500 via-emerald-500 to-lime-400 transition-all"
+                    style={{ width: `${Math.max(0, Math.min(100, (hud.playerHp / hud.playerMaxHp) * 100))}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Left Column: Status Bar + Mission/Boss Card (Never Collides with Right Side) */}
+              <div className="flex min-w-0 max-w-[195px] flex-col gap-1 sm:max-w-[290px] md:max-w-[380px]">
+                <div className="flex items-center gap-1.5 overflow-hidden rounded-lg border border-white/15 bg-slate-950/90 px-2 py-1 text-[10px] text-white sm:gap-2 sm:text-[11px]">
+                  <img src="/pwa-192x192.png" alt="Spiderme" className="hidden h-4 w-4 shrink-0 rounded-sm object-cover sm:block" />
+                  <span className="font-display shrink-0 font-black tracking-wide text-red-400">SPIDERME</span>
+                  <span className="font-mono-num flex shrink-0 items-center gap-0.5 rounded bg-slate-800/90 px-1 py-0.5 font-black text-sky-200">
+                    <Clock className="h-2.5 w-2.5 text-amber-300" />
+                    {hud.clockTimeStr}
+                    <span className="hidden text-[9px] text-slate-300 sm:inline">{hud.timePeriodLabel}</span>
+                  </span>
+                  <span className="font-display hidden truncate font-extrabold text-amber-300 md:inline">
+                    {hud.districtName}
+                  </span>
+                  <span className="font-mono-num hidden shrink-0 items-center gap-0.5 font-bold text-rose-300 sm:flex">
+                    <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
+                    {hud.playerHp}
+                  </span>
+                  <span className="font-mono-num hidden shrink-0 items-center gap-0.5 font-bold text-emerald-400 md:flex">
+                    <Gauge className="h-3 w-3" />
+                    {hud.speedKmh}
+                  </span>
+                  <span className="font-mono-num flex shrink-0 items-center gap-0.5 font-bold text-amber-400">
+                    <Coins className="h-3 w-3" />
+                    {save.coins.toLocaleString('id-ID')}
+                  </span>
+                  {networkMode === 'online' && (
+                    <span className="hidden shrink-0 items-center gap-0.5 font-bold text-sky-300 sm:flex">
+                      <Users className="h-3 w-3" />
+                      {hud.onlineCount}
+                    </span>
+                  )}
+                </div>
+
+                {hud.nearBoss && !hud.bossDefeated ? (
+                  <div className="w-full rounded-lg border border-rose-400/70 bg-slate-950/92 px-2.5 py-1 shadow-xl">
+                    <div className="flex items-center justify-between text-[10px] font-black text-rose-300">
+                      <span className="flex items-center gap-1 truncate">
+                        <Flame className="h-3 w-3 shrink-0 text-orange-400" />
+                        MASTER NAGA ROBLOX
+                      </span>
+                      <span className="font-mono-num shrink-0">
+                        {hud.bossHp}/{hud.bossMaxHp}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full bg-gradient-to-r from-red-600 to-amber-400 transition-all"
+                        style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-amber-400/40 bg-slate-950/88 px-2 py-1 text-left shadow-lg">
+                    <p className="line-clamp-2 text-[10px] leading-tight text-slate-200">
+                      <span className="font-black text-amber-300">{hud.missionTitle}: </span>
+                      {hud.missionHint}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* TOP RIGHT: Utility Actions Row + Vehicle & 9-Hero Switcher Row */}
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <div className="pointer-events-auto flex flex-nowrap items-center justify-end gap-1">
+                <button
+                  type="button"
+                  onClick={openShop}
+                  className="flex h-7 items-center gap-1 rounded-lg border border-pink-400/50 bg-pink-950/90 px-2 text-[10px] font-black text-pink-100 hover:bg-pink-900 sm:h-8 sm:px-2.5 sm:text-[11px]"
+                >
+                  <Shirt className="h-3 w-3 shrink-0 text-pink-300" />
+                  <span>Baju</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openArcade}
+                  className="flex h-7 items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-950/90 px-2 text-[10px] font-black text-emerald-100 hover:bg-emerald-900 sm:h-8 sm:px-2.5 sm:text-[11px]"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0 text-emerald-300" />
+                  <span className="hidden sm:inline">Arcade</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playButtonClick();
+                    setEmoteOpen(false);
+                    setHeroOpen(false);
+                    setMissionOpen((v) => !v);
+                  }}
+                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black sm:h-8 sm:px-2.5 sm:text-[11px] ${
+                    missionOpen
+                      ? 'border-amber-300 bg-amber-400 text-slate-950'
+                      : 'border-amber-400/50 bg-slate-950/90 text-amber-200'
+                  }`}
+                >
+                  <Target className="h-3 w-3 shrink-0" />
+                  <span>Misi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.unlock();
+                    audioEngine.playButtonClick();
+                    setMissionOpen(false);
+                    setHeroOpen(false);
+                    setEmoteOpen((o) => !o);
+                  }}
+                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black sm:h-8 sm:px-2.5 sm:text-[11px] ${
+                    emoteOpen
+                      ? 'border-amber-300 bg-amber-400 text-slate-950'
+                      : 'border-white/20 bg-slate-950/90 text-amber-300'
+                  }`}
+                >
+                  <Smile className="h-3 w-3 shrink-0" />
+                  <span className="hidden md:inline">Emoji</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playButtonClick();
+                    onToggleNetworkMode();
+                  }}
+                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black uppercase sm:h-8 ${
+                    networkMode === 'online'
+                      ? worldConnected
+                        ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+                        : 'border-amber-400/60 bg-amber-500/25 text-amber-200'
+                      : 'border-slate-500 bg-slate-900/90 text-slate-300'
+                  }`}
+                >
+                  {networkMode === 'online' ? <Wifi className="h-3 w-3 shrink-0" /> : <WifiOff className="h-3 w-3 shrink-0" />}
+                  <span className="hidden lg:inline">{networkMode === 'online' ? 'Online' : 'Offline'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playButtonClick();
+                    onOpenSettings();
+                  }}
+                  className="flex h-7 items-center gap-1 rounded-lg border border-white/20 bg-slate-950/90 px-2 text-[10px] font-black text-white hover:bg-slate-800 sm:h-8 sm:px-2.5 sm:text-[11px]"
+                >
+                  <Settings className="h-3 w-3 shrink-0" />
+                  <span className="hidden md:inline">Setelan</span>
+                </button>
+              </div>
+
+              {/* Vehicle & Quick Hero Selector Row */}
+              <div className="pointer-events-auto flex flex-nowrap items-center justify-end gap-1">
                 {vehicleButtons.map((btn) => {
                   const Icon = btn.icon;
                   const active = hud.vehicle === btn.kind;
@@ -240,14 +523,14 @@ export function OpenWorldView({
                         audioEngine.playButtonClick();
                         engineRef.current?.setVehicle(btn.kind);
                       }}
-                      className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black transition sm:h-8 sm:px-2.5 sm:text-[11px] ${
+                      className={`flex h-7 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-black transition sm:px-2 sm:text-[11px] ${
                         active
                           ? 'border-amber-300 bg-amber-400 text-slate-950'
-                          : 'border-white/20 bg-slate-950/85 text-slate-100 hover:bg-slate-900'
+                          : 'border-white/20 bg-slate-950/90 text-slate-100 hover:bg-slate-900'
                       }`}
                     >
-                      <Icon className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
-                      <span>{btn.label}</span>
+                      <Icon className="h-3 w-3 shrink-0" />
+                      <span className="hidden sm:inline">{btn.label}</span>
                     </button>
                   );
                 })}
@@ -255,197 +538,66 @@ export function OpenWorldView({
                   type="button"
                   onClick={() => {
                     audioEngine.playButtonClick();
-                    engineRef.current?.toggleSpiderMode();
+                    setMissionOpen(false);
+                    setEmoteOpen(false);
+                    setHeroOpen((v) => !v);
                   }}
-                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black transition sm:h-8 sm:px-2.5 sm:text-[11px] ${
-                    hud.isSpiderMode
-                      ? 'border-rose-300 bg-gradient-to-r from-red-600 to-blue-600 text-white'
-                      : 'border-rose-400/50 bg-slate-950/85 text-rose-200 hover:bg-rose-950'
+                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black transition sm:text-[11px] ${
+                    heroOpen
+                      ? 'border-amber-300 bg-amber-400 text-slate-950'
+                      : 'border-rose-400/65 bg-gradient-to-r from-red-600/90 to-blue-600/90 text-white'
                   }`}
                 >
                   <Sparkles className="h-3 w-3 shrink-0" />
-                  <span>Spider</span>
+                  <span className="max-w-[78px] truncate sm:max-w-[110px]">{activeHeroDef.name}</span>
                 </button>
-              </div>
-
-              {/* Compact Info Pill */}
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1 text-[10px] text-white sm:text-[11px]">
-                <span className="font-display font-extrabold text-amber-300">{hud.districtName}</span>
-                <span className="font-mono-num flex items-center gap-0.5 font-bold text-rose-300">
-                  <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
-                  {hud.playerHp}
-                </span>
-                <span className="font-mono-num flex items-center gap-0.5 font-bold text-emerald-400">
-                  <Gauge className="h-3 w-3" />
-                  {hud.speedKmh}
-                </span>
-                <span className="font-mono-num flex items-center gap-0.5 font-bold text-amber-400">
-                  <Coins className="h-3 w-3" />
-                  {save.coins.toLocaleString('id-ID')}
-                </span>
-                <span className="hidden items-center gap-0.5 font-bold text-sky-300 md:flex">
-                  Lv.{hud.heroLevel} · Pwr {hud.heroPower}
-                </span>
-                {networkMode === 'online' && (
-                  <span className="flex items-center gap-0.5 font-bold text-sky-300">
-                    <Users className="h-3 w-3" />
-                    {hud.onlineCount}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* TOP RIGHT: Labeled Action Buttons + Compact Radar */}
-            <div className="flex flex-col items-end gap-1">
-              <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1">
-                <button
-                  type="button"
-                  onClick={openShop}
-                  className="flex h-7 items-center gap-1 rounded-lg border border-pink-400/50 bg-pink-950/85 px-2 text-[10px] font-black text-pink-100 hover:bg-pink-900 sm:h-8 sm:px-2.5 sm:text-[11px]"
-                >
-                  <Shirt className="h-3 w-3 text-pink-300" />
-                  <span>Baju</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openArcade}
-                  className="flex h-7 items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-950/85 px-2 text-[10px] font-black text-emerald-100 hover:bg-emerald-900 sm:h-8 sm:px-2.5 sm:text-[11px]"
-                >
-                  <Sparkles className="h-3 w-3 text-emerald-300" />
-                  <span>Arcade</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playButtonClick();
-                    setEmoteOpen(false);
-                    setMissionOpen((v) => !v);
-                  }}
-                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black sm:h-8 sm:px-2.5 sm:text-[11px] ${
-                    missionOpen
-                      ? 'border-amber-300 bg-amber-400 text-slate-950'
-                      : 'border-amber-400/50 bg-slate-950/85 text-amber-200'
-                  }`}
-                >
-                  <Target className="h-3 w-3" />
-                  <span>Misi</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.unlock();
-                    audioEngine.playButtonClick();
-                    setMissionOpen(false);
-                    setEmoteOpen((o) => !o);
-                  }}
-                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black sm:h-8 sm:px-2.5 sm:text-[11px] ${
-                    emoteOpen
-                      ? 'border-amber-300 bg-amber-400 text-slate-950'
-                      : 'border-white/20 bg-slate-950/85 text-amber-300'
-                  }`}
-                >
-                  <Smile className="h-3 w-3" />
-                  <span>Emoji</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playButtonClick();
-                    onToggleNetworkMode();
-                  }}
-                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[10px] font-black uppercase sm:h-8 sm:text-[10px] ${
-                    networkMode === 'online'
-                      ? worldConnected
-                        ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
-                        : 'border-amber-400/60 bg-amber-500/25 text-amber-200'
-                      : 'border-slate-500 bg-slate-900/90 text-slate-300'
-                  }`}
-                >
-                  {networkMode === 'online' ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                  <span className="hidden sm:inline">{networkMode === 'online' ? 'Online' : 'Offline'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.playButtonClick();
-                    onExitToMenu();
-                  }}
-                  className="flex h-7 items-center gap-1 rounded-lg border border-white/20 bg-slate-950/85 px-2 text-[10px] font-black text-white hover:bg-slate-800 sm:h-8 sm:px-2.5 sm:text-[11px]"
-                >
-                  <Home className="h-3 w-3" />
-                  <span>Menu</span>
-                </button>
-              </div>
-
-              {/* Compact Radar Map */}
-              <div className="relative h-16 w-16 overflow-hidden rounded-xl border-2 border-white/25 bg-emerald-900/90 shadow-lg sm:h-20 sm:w-20">
-                <div className="absolute inset-y-0 left-0 w-[26%] bg-sky-600/85" />
-                <div className="absolute inset-y-0 left-[22%] w-[10%] bg-amber-300/80" />
-                <div className="absolute inset-y-0 left-[48%] w-[5%] bg-slate-700" />
-                <div className="absolute inset-x-0 top-[48%] h-[5%] bg-slate-700" />
-                {hud.radarMission && (
-                  <div
-                    className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-yellow-300"
-                    style={{ left: `${toRadarPct(hud.radarMission.x)}%`, top: `${toRadarPct(hud.radarMission.z)}%` }}
-                  />
-                )}
-                {hud.radarVehicles.map((v, i) => (
-                  <div
-                    key={i}
-                    className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-sm ${
-                      v.kind === 'car' ? 'bg-sky-300' : v.kind === 'cross' ? 'bg-orange-400' : 'bg-yellow-300'
-                    }`}
-                    style={{ left: `${toRadarPct(v.x)}%`, top: `${toRadarPct(v.z)}%` }}
-                  />
-                ))}
-                {hud.radarPeers.map((p, i) => (
-                  <div
-                    key={i}
-                    className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fuchsia-400 ring-1 ring-white"
-                    style={{ left: `${toRadarPct(p.x)}%`, top: `${toRadarPct(p.z)}%` }}
-                  />
-                ))}
-                <div
-                  className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-amber-400"
-                  style={{ left: `${toRadarPct(hud.playerX)}%`, top: `${toRadarPct(hud.playerZ)}%` }}
-                />
               </div>
             </div>
           </div>
 
-          {/* ACTIVE MISSION GUIDANCE OR DRAGON BOSS HP BAR */}
-          <div className="pointer-events-none absolute left-1/2 top-11 z-10 flex -translate-x-1/2 flex-col items-center gap-1 sm:top-12">
-            {hud.nearBoss && !hud.bossDefeated ? (
-              <div className="w-56 rounded-xl border border-rose-400/70 bg-slate-950/90 px-3 py-1.5 shadow-xl sm:w-64">
-                <div className="flex items-center justify-between text-[10px] font-black text-rose-300">
-                  <span className="flex items-center gap-1">
-                    <Flame className="h-3.5 w-3.5 text-orange-400" />
-                    MASTER NAGA ROBLOX
-                  </span>
-                  <span className="font-mono-num">
-                    {hud.bossHp}/{hud.bossMaxHp}
-                  </span>
-                </div>
-                <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full bg-gradient-to-r from-red-600 to-amber-400 transition-all"
-                    style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMaxHp) * 100)}%` }}
-                  />
-                </div>
+          {/* 9-HERO PLAYABLE SWITCHER PANEL */}
+          {heroOpen && (
+            <div className="pointer-events-auto absolute right-2 top-20 z-30 w-64 rounded-2xl border border-sky-400/50 bg-slate-950/95 p-2.5 shadow-2xl sm:right-3 sm:w-80">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-black text-sky-300">Pilih Pahlawan Kota (Semua Aktif)</h3>
+                <button type="button" onClick={() => setHeroOpen(false)} className="text-slate-400 hover:text-white">
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-            ) : (
-              <div className="rounded-xl border border-amber-400/40 bg-slate-950/82 px-3 py-1 text-center shadow-lg">
-                <span className="text-[10px] font-black text-amber-300">{hud.missionTitle}: </span>
-                <span className="text-[10px] font-semibold text-slate-200">{hud.missionHint}</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CHARACTERS.map((char) => {
+                  const active = hud.activeCharId === char.id;
+                  return (
+                    <button
+                      key={char.id}
+                      type="button"
+                      onClick={() => switchHeroLive(char.id)}
+                      className={`flex flex-col items-start rounded-lg border px-2 py-1.5 text-left transition active:scale-95 ${
+                        active
+                          ? 'border-amber-300 bg-amber-400/20 text-amber-200'
+                          : 'border-white/10 bg-slate-900 text-slate-200 hover:border-sky-400/60'
+                      }`}
+                    >
+                      <div className="flex w-full items-center gap-1">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-sm border border-white/30"
+                          style={{ backgroundColor: char.primaryHex }}
+                        />
+                        <span className="truncate text-[10px] font-black">{char.name}</span>
+                      </div>
+                      <span className="mt-0.5 line-clamp-1 text-[8px] text-slate-400">{char.role}</span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* MISSION & TUTORIAL PANEL */}
+          {/* MISSION & TUTORIAL PANEL (ALL 6 MISSIONS) */}
           {missionOpen && (
             <div className="pointer-events-auto absolute right-2 top-20 z-30 w-64 rounded-2xl border border-amber-400/50 bg-slate-950/95 p-3 shadow-2xl sm:right-3 sm:w-72">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-black text-amber-300">Daftar Misi &amp; Tutorial</h3>
+                <h3 className="text-xs font-black text-amber-300">Daftar 6 Misi Penuh</h3>
                 <button type="button" onClick={() => setMissionOpen(false)} className="text-slate-400 hover:text-white">
                   <X className="h-4 w-4" />
                 </button>
@@ -453,18 +605,22 @@ export function OpenWorldView({
               <div className="flex flex-col gap-1.5 text-[11px]">
                 {[
                   { step: 0, label: 'Kunjungi Toko Baju & coba skin', reward: '+150' },
-                  { step: 1, label: `Latihan Dojo (${hud.trainingHits}/3 Jaring)`, reward: '+Power' },
-                  { step: 2, label: 'Main Arcade Mahjong (Koin Game)', reward: '+200' },
-                  { step: 3, label: 'Kalahkan Bos Master Naga Roblox', reward: '+1000' },
+                  { step: 1, label: `Latihan Dojo (${Math.min(hud.trainingHits, 3)}/3 Pukul/Jaring)`, reward: '+Power' },
+                  { step: 2, label: `Kalahkan Geng Ninja (${Math.min(hud.ninjasDefeated, hud.ninjasTarget)}/${hud.ninjasTarget})`, reward: '+250' },
+                  { step: 3, label: 'Main Arcade Mahjong (Koin Game)', reward: '+200' },
+                  { step: 4, label: 'Komandan Ninja & Lampu/Terbang', reward: '+400' },
+                  { step: 5, label: 'Kalahkan Bos Master Naga Roblox', reward: '+1000' },
                 ].map((m) => {
-                  const done = hud.missionStep > m.step || (m.step === 3 && hud.bossDefeated);
+                  const done = hud.missionStep > m.step || (m.step === 5 && hud.bossDefeated);
                   return (
                     <div
                       key={m.step}
                       className={`flex items-center justify-between rounded-lg border px-2 py-1.5 ${
                         done
                           ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                          : 'border-white/10 bg-slate-900 text-slate-200'
+                          : hud.missionStep === m.step
+                            ? 'border-amber-400/50 bg-amber-500/10 text-amber-100'
+                            : 'border-white/10 bg-slate-900 text-slate-200'
                       }`}
                     >
                       <span className="flex items-center gap-1.5">
@@ -486,7 +642,7 @@ export function OpenWorldView({
                   className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-sky-500/25 px-2 py-1.5 text-[10px] font-black text-sky-200 hover:bg-sky-500/35"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  <span>Ulang Cutscene</span>
+                  <span>Ulang Video</span>
                 </button>
                 <button
                   type="button"
@@ -531,7 +687,7 @@ export function OpenWorldView({
           )}
 
           {/* CONTEXTUAL PROMPTS: VEHICLE / BUILDING */}
-          <div className="pointer-events-none absolute bottom-20 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
+          <div className="pointer-events-none absolute bottom-24 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 sm:bottom-20">
             {hud.vehicle === 'foot' && hud.nearbyVehicle && (
               <button
                 type="button"
@@ -655,30 +811,70 @@ export function OpenWorldView({
             )}
 
             {hud.vehicle === 'foot' ? (
-              <div className="pointer-events-auto flex items-end gap-2">
+              <div className="pointer-events-auto grid grid-cols-3 gap-1 sm:gap-1.5">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerEmote('💃', true)}
-                  className="flex h-12 flex-col items-center justify-center rounded-2xl border border-pink-400/55 bg-pink-500/25 px-3 text-white active:scale-95"
+                  className="flex h-11 w-12 flex-col items-center justify-center rounded-2xl border border-pink-400/55 bg-pink-500/25 text-white active:scale-95 sm:h-12 sm:w-14"
                 >
-                  <span className="text-lg leading-none">💃</span>
+                  <span className="text-sm leading-none">💃</span>
                   <span className="text-[9px] font-extrabold">Joget</span>
                 </button>
                 <button
                   type="button"
-                  onPointerDown={() => engineRef.current?.triggerWebAttack()}
-                  className="flex h-14 w-16 flex-col items-center justify-center rounded-2xl border border-rose-400/70 bg-gradient-to-br from-red-600/80 to-blue-600/80 text-white shadow-lg active:scale-95"
+                  onPointerDown={() => engineRef.current?.triggerSkyWebSwing()}
+                  className={`flex h-11 w-12 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-14 ${
+                    hud.isSkySwinging
+                      ? 'border-cyan-200 bg-cyan-500/85'
+                      : 'border-cyan-400/70 bg-cyan-900/75'
+                  }`}
                 >
-                  <Crosshair className="h-5 w-5 text-white" />
-                  <span className="text-[10px] font-black uppercase">Jaring</span>
+                  <Wind className="h-4 w-4 text-cyan-200" />
+                  <span className="text-[9px] font-black uppercase">Terbang</span>
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.triggerLampZip()}
+                  className={`flex h-11 w-12 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-14 ${
+                    hud.isLampZipping || hud.isPerchedOnLamp
+                      ? 'border-yellow-200 bg-amber-500/85 text-slate-950'
+                      : hud.hasNearLamp
+                        ? 'border-amber-300/80 bg-amber-900/75'
+                        : 'border-slate-500/60 bg-slate-900/75 text-slate-300'
+                  }`}
+                >
+                  <Lightbulb
+                    className={`h-4 w-4 ${
+                      hud.isLampZipping || hud.isPerchedOnLamp ? 'text-slate-950' : 'text-amber-300'
+                    }`}
+                  />
+                  <span className="text-[9px] font-black uppercase">
+                    {hud.isPerchedOnLamp ? 'Turun' : 'Lampu'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.triggerMeleeCombo()}
+                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-orange-400/75 bg-gradient-to-br from-orange-600/85 to-red-700/85 text-white shadow-lg active:scale-95 sm:h-13 sm:w-14"
+                >
+                  <Swords className="h-4 w-4 text-amber-200" />
+                  <span className="text-[9px] font-black uppercase">Pukul</span>
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.triggerWebAttack()}
+                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-rose-400/70 bg-gradient-to-br from-red-600/80 to-blue-600/80 text-white shadow-lg active:scale-95 sm:h-13 sm:w-14"
+                >
+                  <Crosshair className="h-4 w-4 text-white" />
+                  <span className="text-[9px] font-black uppercase">Jaring</span>
                 </button>
                 <button
                   type="button"
                   onPointerDown={() => engineRef.current?.triggerJumpOrHorn()}
-                  className="flex h-14 w-16 flex-col items-center justify-center rounded-2xl border border-sky-400/55 bg-sky-500/25 text-white active:scale-95"
+                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-sky-400/55 bg-sky-500/25 text-white active:scale-95 sm:h-13 sm:w-14"
                 >
-                  <ArrowUp className="h-5 w-5 text-sky-300" />
-                  <span className="text-[10px] font-extrabold uppercase">Lompat</span>
+                  <ArrowUp className="h-4 w-4 text-sky-300" />
+                  <span className="text-[9px] font-extrabold uppercase">Lompat</span>
                 </button>
               </div>
             ) : (

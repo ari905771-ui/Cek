@@ -40,7 +40,7 @@ export function SettingsModal({
   onChangeSettings,
   onClose,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<'audio' | 'graphics' | 'android' | 'telemetry'>('audio');
+  const [tab, setTab] = useState<'graphics' | 'audio' | 'android' | 'telemetry'>('graphics');
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installMsg, setInstallMsg] = useState('');
   const [telemetryRows, setTelemetryRows] = useState<
@@ -93,10 +93,10 @@ export function SettingsModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-6">
       <div className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl sm:rounded-3xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3">
           <div>
-            <h2 className="font-display text-xl font-extrabold">Pengaturan & Ekspor Android / Play Store</h2>
-            <p className="text-xs text-slate-400">Audio, Grafis 3D, Cuaca, PWA Install, Kebijakan Privasi & Telemetri</p>
+            <h2 className="font-display text-lg font-extrabold sm:text-xl">Setelan Spiderme Open World 3D</h2>
+            <p className="text-xs text-slate-400">Kualitas Grafik (Sedang / HD / HDR), Audio &amp; Instalasi APK/PWA</p>
           </div>
           <button
             type="button"
@@ -110,16 +110,16 @@ export function SettingsModal({
         {/* Tabs */}
         <div className="flex gap-2 overflow-x-auto border-b border-slate-800 px-5 py-2.5 text-xs font-bold">
           {[
+            { id: 'graphics', label: 'Grafis (Sedang / HD / HDR)' },
             { id: 'audio', label: 'Audio & Kontrol' },
-            { id: 'graphics', label: 'Grafis & Cuaca 3D' },
-            { id: 'android', label: 'PWA & Play Store' },
-            { id: 'telemetry', label: 'Analitik & Crash' },
+            { id: 'android', label: 'PWA & APK Android' },
+            { id: 'telemetry', label: 'Analitik' },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`min-h-[38px] whitespace-nowrap rounded-xl px-4 py-2 ${
+              className={`min-h-[36px] whitespace-nowrap rounded-xl px-4 py-1.5 ${
                 tab === t.id ? 'bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
@@ -137,7 +137,7 @@ export function SettingsModal({
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-2 font-display text-sm font-bold text-white">
                     <Music className="h-4 w-4 text-sky-400" />
-                    Musik Latar (Menu & Arena)
+                    Musik Layar Loading (Mati otomatis saat main)
                   </span>
                   <button
                     type="button"
@@ -166,7 +166,7 @@ export function SettingsModal({
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-2 font-display text-sm font-bold text-white">
                     <Volume2 className="h-4 w-4 text-amber-400" />
-                    Efek Suara (Koin, Lompat, Roll, Tabrakan, Hadiah)
+                    Efek Suara Game (Jatuh Retak Aspal, Jaring, Tempur, Kendaraan)
                   </span>
                   <button
                     type="button"
@@ -237,21 +237,42 @@ export function SettingsModal({
               <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
                 <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
                   <Sliders className="h-4 w-4 text-sky-400" />
-                  <span>Kualitas Render 3D</span>
+                  <span>Pilihan Grafik 3D (Sedang · HD · HDR)</span>
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2.5">
-                  {(['lite', 'hd', 'ultra'] as GraphicsQuality[]).map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => update({ graphicsQuality: q })}
-                      className={`min-h-[40px] rounded-xl font-bold uppercase ${
-                        settings.graphicsQuality === q ? 'bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {q}
-                    </button>
-                  ))}
+                  {(
+                    [
+                      { id: 'lite', label: 'Sedang', desc: 'Lancar & hemat baterai' },
+                      { id: 'hd', label: 'HD', desc: 'Tajam + bayangan' },
+                      { id: 'ultra', label: 'HDR', desc: 'Cahaya & kilau HDR' },
+                    ] as Array<{ id: GraphicsQuality; label: string; desc: string }>
+                  ).map((opt) => {
+                    const active = settings.graphicsQuality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          update({
+                            graphicsQuality: opt.id,
+                            enableBloom: opt.id === 'ultra' ? true : opt.id === 'lite' ? false : settings.enableBloom,
+                          })
+                        }
+                        className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition ${
+                          active
+                            ? opt.id === 'ultra'
+                              ? 'border-amber-300 bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-lg'
+                              : 'border-sky-300 bg-sky-400 text-slate-950 shadow-lg'
+                            : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        <span className="font-display text-sm font-black uppercase">{opt.label}</span>
+                        <span className={`mt-0.5 text-[10px] ${active ? 'text-slate-900 font-semibold' : 'text-slate-400'}`}>
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -341,14 +362,11 @@ export function SettingsModal({
               <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 space-y-2">
                 <div className="flex items-center gap-2 font-display text-sm font-bold text-white">
                   <FileText className="h-4 w-4 text-amber-400" />
-                  <span>Deskripsi Store & Checklist Rilis Google Play (AAB / APK)</span>
+                  <span>Info Aplikasi Spiderme (APK Android 17)</span>
                 </div>
                 <p className="text-slate-300">
-                  <strong>Runner Dash 3D Ultimate</strong> — Game endless runner 3 jalur penuh aksi melintasi 6 bioma dinamis (Metro Skyline, Red Canyon, Emerald Canopy, Glacier Ridge, Hyper District, Orbital Starway). Buka karakter Runner, Ninja, dan Robot, kendarai Hoverboard, adopsi Pet dengan buff spesial, dan tantang teman melalui Race & Co-op Mode real-time!
+                  <strong>Spiderme — Open World 3D</strong>: Game kota besar 3D dengan kostum Spiderme &amp; Venom, jaring laba-laba terbang ke tiang lampu panjang, lari Naruto, mobil, motocross, pesawat, Toko Baju, Dojo Latihan, Arcade, dan Bos Master Naga.
                 </p>
-                <div className="rounded-xl bg-slate-900 p-3 text-[11px] text-slate-400">
-                  <strong>Panduan Build APK / AAB (Capacitor / TWA):</strong> Jalankan <code>npm run build</code> untuk menghasilkan bundel produksi di <code>dist/</code>, lalu bungkus dengan <code>npx cap add android</code> atau Bubblewrap TWA untuk menghasilkan signed <code>app-release.aab</code> siap unggah ke Google Play Console.
-                </div>
               </div>
 
               {screenshots.length > 0 && (
@@ -359,7 +377,7 @@ export function SettingsModal({
                       <a
                         key={idx}
                         href={url}
-                        download={`runner-dash-screenshot-${idx + 1}.png`}
+                        download={`spiderme-screenshot-${idx + 1}.png`}
                         className="overflow-hidden rounded-xl border border-slate-700"
                       >
                         <img src={url} alt={`Screenshot ${idx + 1}`} className="aspect-video w-full object-cover" />
@@ -372,10 +390,10 @@ export function SettingsModal({
               <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
                 <div className="flex items-center gap-2 font-bold text-white">
                   <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                  <span>Kebijakan Privasi (Privacy Policy)</span>
+                  <span>Kebijakan Privasi</span>
                 </div>
                 <p className="mt-1.5 text-slate-400">
-                  Runner Dash 3D Ultimate menyimpan progres permainan secara lokal di perangkat Anda (LocalStorage) dan menyinkronkan skor serta profil secara aman ke Firebase Cloud Save hanya jika Anda masuk dengan Google. Token autentikasi kustom disimpan hanya di memori sesi aktif dan transaksi DANA diverifikasi melalui server gateway aman tanpa menyimpan kredensial sensitif di browser.
+                  Spiderme menyimpan progres permainan dan pengaturan grafik secara lokal di perangkat Anda (LocalStorage) dan mendukung mode Offline maupun Online.
                 </p>
               </div>
             </div>

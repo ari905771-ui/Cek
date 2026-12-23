@@ -62,7 +62,7 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
   };
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto bg-slate-950/85 p-2 backdrop-blur-sm sm:p-4">
+    <div className="absolute inset-0 z-40 overflow-y-auto bg-slate-950/92 p-2 sm:p-4">
       <div className="mx-auto flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/40 bg-[#0B1120] shadow-2xl">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-900/90 px-3 py-2 sm:px-4">
@@ -72,9 +72,11 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
             </div>
             <div>
               <h2 className="font-display text-sm font-black text-white sm:text-base">
-                TOKO BAJU &amp; KOSTUM
+                TOKO BAJU &amp; KOSTUM PAHLAWAN
               </h2>
-              <p className="text-[10px] text-slate-300">Ganti skin Spider-Hero, Roblox, Fictor, Anime &amp; Sultan</p>
+              <p className="text-[10px] text-slate-300">
+                Ganti kostum Spiderme, Fictor Geng Arie, Cten Amarta, Hulek, Ironion, Vidoom &amp; lainnya
+              </p>
             </div>
           </div>
 
@@ -116,7 +118,7 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
                 filterChar === c.id ? 'bg-sky-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
-              {c.id === 'spider' ? 'Spider-Hero' : c.name.split(' ')[0]}
+              {c.name}
             </button>
           ))}
         </div>
@@ -148,8 +150,8 @@ export function ClothingShopModal({ save, onUpdateSave, onEquipSkinLive, onClose
                     <div className="h-full flex-1" style={{ backgroundColor: skin.primaryHex }} />
                     <div className="h-full flex-1" style={{ backgroundColor: skin.secondaryHex }} />
                     <div className="h-full w-6" style={{ backgroundColor: skin.accentHex }} />
-                    <span className="absolute right-1 top-1 rounded bg-slate-950/80 px-1.5 py-0.5 text-[8px] font-black uppercase text-white">
-                      {skin.characterId === 'spider' ? 'SPIDER' : charLabel.split(' ')[0]}
+                    <span className="absolute right-1 top-1 rounded bg-slate-950/85 px-1.5 py-0.5 text-[8px] font-black uppercase text-white">
+                      {charLabel}
                     </span>
                   </div>
                   <div className="truncate text-xs font-black text-white">{skin.name}</div>

@@ -1,6 +1,6 @@
 {
-  "appId": "com.runnerdash3d.ultimate",
-  "appName": "Runner Dash 3D Ultimate",
+  "appId": "com.spiderme.com",
+  "appName": "Spiderme",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "backgroundColor": "#080C16",
@@ -17,7 +17,7 @@
   },
   "plugins": {
     "SplashScreen": {
-      "launchShowDuration": 800,
+      "launchShowDuration": 0,
       "backgroundColor": "#080C16",
       "androidScaleType": "CENTER_CROP",
       "showSpinner": false

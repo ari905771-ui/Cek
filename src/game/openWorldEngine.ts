@@ -3,11 +3,19 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { audioEngine } from './audio';
 import {
   animateCharacterRig,
+  animatePedestrianRig,
   buildAirplaneMesh,
+  buildAsphaltCrackMesh,
+  buildBurgerMesh,
+  buildBurgerStandMesh,
   buildCharacterRig,
+  buildCityCanalBridgeMesh,
   buildCoinMesh,
+  buildColaCanMesh,
   buildGuideArrowMesh,
+  buildLighthouseTowerMesh,
   buildMotocrossBikeMesh,
+  buildNinjaEnemyRig,
   buildPedestrianMesh,
   buildRobloxCloudMesh,
   buildRobloxDragonBossMesh,
@@ -15,6 +23,8 @@ import {
   buildRobloxTreeMesh,
   buildSpiderBugMesh,
   buildSportsCarMesh,
+  buildStreetLampMesh,
+  buildSuspensionBridgeMesh,
   buildTrainingDummyMesh,
   createEmojiBubbleSprite,
   createNameTagSprite,
@@ -26,13 +36,22 @@ import {
   type SportsCarRig,
 } from './models3d';
 import { isCssPortraitRotated } from './orientation';
-import type { CharacterId, PlayerSaveData, WorldPlayerState, WorldVehicleKind } from './types';
+import type { CharacterId, GameSettings, PlayerSaveData, WorldPlayerState, WorldVehicleKind } from './types';
 
-export type CutscenePhase = 'intro' | 'spider_drop' | 'bite_cough' | 'transform' | 'done';
+export type CutscenePhase =
+  | 'walk_buy'
+  | 'eat_drink'
+  | 'spider_burger'
+  | 'vomit_faint'
+  | 'wake_up'
+  | 'hero_drop'
+  | 'hero_slam'
+  | 'done';
 export type NearBuildingKind = 'shop' | 'dojo' | 'arcade' | 'arena' | null;
 
 export interface OpenWorldHudSnapshot {
   vehicle: WorldVehicleKind;
+  activeCharId: CharacterId;
   districtName: string;
   speedKmh: number;
   altitudeM: number;
@@ -45,23 +64,36 @@ export interface OpenWorldHudSnapshot {
   playerYaw: number;
   onlineCount: number;
   fps: number;
+  clockTimeStr: string;
+  timePeriodLabel: string;
   isSpiderMode: boolean;
+  isVenomMode: boolean;
+  isSkySwinging: boolean;
+  isLampZipping: boolean;
+  isPerchedOnLamp: boolean;
+  hasNearLamp: boolean;
+  combatRedFlash: number;
   playerHp: number;
   playerMaxHp: number;
   heroLevel: number;
   heroPower: number;
   cutscenePhase: CutscenePhase;
   cutsceneCaption: string;
-  missionStep: number; // 0: shop, 1: dojo train, 2: arcade, 3: dragon boss, 4: free roam
+  missionStep: number;
   missionTitle: string;
   missionHint: string;
   trainingHits: number;
+  ninjasDefeated: number;
+  ninjasTarget: number;
+  commanderDefeated: boolean;
   bossHp: number;
   bossMaxHp: number;
   bossDefeated: boolean;
   nearBoss: boolean;
   radarVehicles: Array<{ x: number; z: number; kind: Exclude<WorldVehicleKind, 'foot'> }>;
   radarPeers: Array<{ x: number; z: number; name: string; vehicle: WorldVehicleKind }>;
+  radarEnemies: Array<{ x: number; z: number; isBoss?: boolean }>;
+  radarAllies: Array<{ x: number; z: number; label: string }>;
   radarMission: { x: number; z: number } | null;
 }
 
@@ -112,7 +144,77 @@ interface PedestrianNpc {
   dir: 1 | -1;
   speed: number;
   phase: number;
+  panicTimer: number;
+  panicVx: number;
+  panicVz: number;
 }
+
+interface NinjaEnemy {
+  rig: CharacterRig;
+  x: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  isCommander: boolean;
+  attackTimer: number;
+  panicTimer: number;
+  respawnTimer: number;
+  defeated: boolean;
+  hitFlashTimer: number;
+  patrolPhase: number;
+}
+
+interface HeroAlly {
+  rig: CharacterRig;
+  label: string;
+  x: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  yaw: number;
+  attackTimer: number;
+  punchAnimTimer: number;
+  phase: number;
+}
+
+interface AsphaltCrackDecal {
+  mesh: THREE.Group;
+  life: number;
+}
+
+interface DebrisChunk {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  rotZ: number;
+  life: number;
+}
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _cTop = new THREE.Color();
+const _cMid = new THREE.Color();
+const _cHor = new THREE.Color();
+const _noonTop = new THREE.Color('#0284C7');
+const _noonMid = new THREE.Color('#38BDF8');
+const _noonHor = new THREE.Color('#FEF3C7');
+const _sunsetTop = new THREE.Color('#312E81');
+const _sunsetMid = new THREE.Color('#F97316');
+const _sunsetHor = new THREE.Color('#FDE047');
+const _nightTop = new THREE.Color('#020617');
+const _nightMid = new THREE.Color('#0F172A');
+const _nightHor = new THREE.Color('#1E293B');
+const _sunLightDay = new THREE.Color('#FFF7ED');
+const _sunLightDusk = new THREE.Color('#FB923C');
+const _sunLightNight = new THREE.Color('#93C5FD');
+const _cloudDay = new THREE.Color('#F8FAFC');
+const _cloudDusk = new THREE.Color('#FDBA74');
+const _cloudNight = new THREE.Color('#334155');
 
 interface TrafficCar {
   rig: SportsCarRig;
@@ -366,13 +468,30 @@ export class OpenWorldCityEngine {
   private webShotAnimTimer = 0;
   private webCooldown = 0;
 
-  // Spider Transformation Aura & Cutscene Bug
+  // Spider / Venom Transformation Aura, Cutscene Props & Web-Swing Rope
   private spiderBug: THREE.Group;
+  private cutsceneBurger: THREE.Group;
+  private cutsceneCola: THREE.Group;
+  private vomitPuffs: THREE.Mesh[] = [];
+  private dizzyStars: THREE.Group;
+  private webRope: THREE.Mesh;
+  private lampAnchors: Array<{ x: number; y: number; z: number }> = [];
+  private hitRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number }> = [];
   private transformAura: THREE.Mesh;
   private guideArrow: THREE.Group;
   private missionBeacon: THREE.Mesh;
+  private skyMat!: THREE.ShaderMaterial;
   private sunSprite: THREE.Sprite | null = null;
+  private sunCore: THREE.Mesh | null = null;
+  private moonMesh: THREE.Mesh | null = null;
+  private starField: THREE.Points | null = null;
+  private lighthouseBeacon: THREE.Group | null = null;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
   private driftingClouds: THREE.Group[] = [];
+  private cloudMats: THREE.MeshStandardMaterial[] = [];
+  private nightLampMats: THREE.MeshStandardMaterial[] = [];
+  private gameTimeMinutes = 15 * 60 + 40; // Fast Pagi-Siang-Sore-Malam cycle!
 
   // Living city entities
   private colliders: BuildingCollider[] = [];
@@ -380,12 +499,19 @@ export class OpenWorldCityEngine {
   private parkedVehicles: ParkedVehicle[] = [];
   private coins: WorldCoin[] = [];
   private pedestrians: PedestrianNpc[] = [];
+  private ninjaEnemies: NinjaEnemy[] = [];
+  private heroAllies: HeroAlly[] = [];
+  private crackDecals: AsphaltCrackDecal[] = [];
+  private debrisChunks: DebrisChunk[] = [];
   private trafficCars: TrafficCar[] = [];
   private dummies: TrainingDummy[] = [];
   private projectiles: Projectile[] = [];
   private peers = new Map<string, PeerVisual>();
   private textures: THREE.Texture[] = [];
   private oceanMat: THREE.MeshStandardMaterial | null = null;
+  private oceanTimeUniform = { value: 0 };
+  private grassTimeUniform = { value: 0 };
+  private cameraShake = 0;
 
   // Dragon Boss (Master Naga Roblox!)
   private dragonRig: DragonBossRig;
@@ -397,19 +523,37 @@ export class OpenWorldCityEngine {
   private bossDefeated = false;
   private bossFireTimer = 2.4;
 
-  // Hero Progression & Mission State
+  // Hero Progression, Separate Sky Web-Swing & Lamp-Zip, Smooth Combat Effects
   private isSpiderMode = false;
+  private isVenomMode = false;
+  private isSkySwinging = false;
+  private skySwingAnchor = { x: 0, y: 28, z: 0 };
+  private skySwingTimer = 0;
+  private glideVx = 0;
+  private glideVz = 0;
+  private isLampZipping = false;
+  private lampAnchorTarget = { x: 0, y: 15.65, z: 0 };
+  private lampZipTimer = 0;
+  private perchedLamp: { x: number; y: number; z: number } | null = null;
+  private combatRedFlash = 0;
+  private meleeCooldown = 0;
+  private meleeAnimTimer = 0;
+  private meleeComboStep: 0 | 1 | 2 = 0;
   private playerHp = 100;
   private playerMaxHp = 100;
   private heroLevel = 1;
   private heroPower = 25;
-  private missionStep = 0; // 0: shop, 1: dojo, 2: arcade, 3: dragon, 4: free roam
+  private missionStep = 0; // 0: shop, 1: dojo, 2: ninjas, 3: arcade, 4: patrol+commander, 5: dragon, 6: free roam
   private trainingHits = 0;
+  private ninjasDefeated = 0;
+  private ninjasTarget = 5;
+  private commanderDefeated = false;
+  private usedSkyOrLamp = false;
 
-  // Origin Cutscene State
-  private cutscenePhase: CutscenePhase = 'intro';
+  // Origin Cutscene State (Burger + Coca-Cola + Spider inside!)
+  private cutscenePhase: CutscenePhase = 'walk_buy';
   private cutsceneTime = 0;
-  private cutsceneCaption = 'Kota 3D yang cerah! Eh... tunggu, ada sesuatu di atas kepala!';
+  private cutsceneCaption = 'Jalan-jalan sore, laper banget nih! Beli Burger sama Coca-Cola ah!';
   private spokenStages = new Set<string>();
 
   // Player Physics State (San Andreas Spawn at Grove Street!)
@@ -457,9 +601,11 @@ export class OpenWorldCityEngine {
     this.save = save;
     this.localPlayerId = localPlayerId;
     this.callbacks = callbacks;
-    this.activeCharId = save.selectedCharacterId;
-    this.activeSkinId = save.selectedSkinId;
-    this.isSpiderMode = save.selectedCharacterId === 'spider';
+    // Start origin cutscene as Fictor so he visibly eats the burger & transforms into Spiderme
+    this.activeCharId = 'fictor';
+    this.activeSkinId = 'fictor_default';
+    this.isSpiderMode = false;
+    this.isVenomMode = false;
 
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(240, container.clientHeight);
@@ -489,7 +635,7 @@ export class OpenWorldCityEngine {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#BAE6FD', 0.0022);
 
-    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.2, 700);
+    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.2, 920);
     this.camera.position.set(0, 7, 82);
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -497,36 +643,63 @@ export class OpenWorldCityEngine {
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.72;
 
-    // Sunny California / San Andreas golden daylight sky + VISIBLE GLOWING SUN!
-    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(540, 24, 16), createSkyMat()));
+    // Dynamic Day / Sunset / Night Sky + Sun + Moon + Starfield Dome
+    this.skyMat = createSkyMat();
+    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(760, 24, 16), this.skyMat));
     const sunHaloTex = createSunHaloTex();
     this.textures.push(sunHaloTex);
     this.sunSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: sunHaloTex, transparent: true, depthWrite: false })
     );
-    this.sunSprite.position.set(145, 168, -195);
-    this.sunSprite.scale.set(95, 95, 1);
+    this.sunSprite.position.set(185, 195, -240);
+    this.sunSprite.scale.set(110, 110, 1);
     this.scene.add(this.sunSprite);
 
-    const sunCore = new THREE.Mesh(
-      new THREE.SphereGeometry(16, 18, 18),
+    this.sunCore = new THREE.Mesh(
+      new THREE.SphereGeometry(18, 18, 18),
       new THREE.MeshBasicMaterial({ color: '#FEF9C3' })
     );
-    sunCore.position.copy(this.sunSprite.position);
-    this.scene.add(sunCore);
+    this.sunCore.position.copy(this.sunSprite.position);
+    this.scene.add(this.sunCore);
 
-    this.scene.add(new THREE.HemisphereLight('#FEF9C3', '#15803D', 1.12));
-    const sun = new THREE.DirectionalLight('#FFF7ED', 2.25);
-    sun.position.set(95, 130, 50);
-    sun.castShadow = save.settings.graphicsQuality !== 'lite';
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 360;
-    sun.shadow.camera.left = -130;
-    sun.shadow.camera.right = 130;
-    sun.shadow.camera.top = 130;
-    sun.shadow.camera.bottom = -130;
-    this.scene.add(sun);
+    this.moonMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(14, 16, 16),
+      new THREE.MeshBasicMaterial({ color: '#E2E8F0' })
+    );
+    this.moonMesh.position.set(-185, 165, -240);
+    this.moonMesh.visible = false;
+    this.scene.add(this.moonMesh);
+
+    const starPos = new Float32Array(260 * 3);
+    for (let s = 0; s < 260; s += 1) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44;
+      const r = 680;
+      starPos[s * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[s * 3 + 1] = r * Math.cos(phi) + 25;
+      starPos[s * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starField = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: '#F8FAFC', size: 2.8, transparent: true, opacity: 0.0, sizeAttenuation: false })
+    );
+    this.scene.add(this.starField);
+
+    this.hemiLight = new THREE.HemisphereLight('#FEF9C3', '#15803D', 1.12);
+    this.scene.add(this.hemiLight);
+    this.sunLight = new THREE.DirectionalLight('#FFF7ED', 2.25);
+    this.sunLight.position.set(115, 150, 60);
+    this.sunLight.castShadow = save.settings.graphicsQuality !== 'lite';
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 420;
+    this.sunLight.shadow.camera.left = -165;
+    this.sunLight.shadow.camera.right = 165;
+    this.sunLight.shadow.camera.top = 165;
+    this.sunLight.shadow.camera.bottom = -165;
+    this.scene.add(this.sunLight);
 
     this.buildGtaCityMap();
     this.spawnLivingCityActors();
@@ -537,16 +710,59 @@ export class OpenWorldCityEngine {
     this.dragonRig.group.scale.setScalar(1.25);
     this.scene.add(this.dragonRig.group);
 
-    // Cutscene Spider & Transform Aura
+    // Cutscene Spider, Burger, Coca-Cola, Vomit Puffs, Dizzy Stars & Transform Aura
     this.spiderBug = buildSpiderBugMesh();
     this.spiderBug.scale.setScalar(1.35);
     this.spiderBug.visible = false;
     this.scene.add(this.spiderBug);
 
+    this.cutsceneBurger = buildBurgerMesh();
+    this.cutsceneBurger.visible = false;
+    this.scene.add(this.cutsceneBurger);
+
+    this.cutsceneCola = buildColaCanMesh();
+    this.cutsceneCola.visible = false;
+    this.scene.add(this.cutsceneCola);
+
+    for (let i = 0; i < 8; i += 1) {
+      const puff = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16 + (i % 3) * 0.06, 8, 8),
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? '#A3E635' : '#FACC15',
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      puff.visible = false;
+      this.scene.add(puff);
+      this.vomitPuffs.push(puff);
+    }
+
+    this.dizzyStars = new THREE.Group();
+    const starMat = new THREE.MeshBasicMaterial({ color: '#FDE047' });
+    for (let s = 0; s < 4; s += 1) {
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), starMat);
+      const ang = (s / 4) * Math.PI * 2;
+      star.position.set(Math.cos(ang) * 0.72, 0, Math.sin(ang) * 0.72);
+      this.dizzyStars.add(star);
+    }
+    this.dizzyStars.visible = false;
+    this.scene.add(this.dizzyStars);
+
+    // 3D White Web-Swing Rope anchored to tall street lamps!
+    const ropeGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 6);
+    ropeGeo.rotateX(Math.PI / 2);
+    this.webRope = new THREE.Mesh(
+      ropeGeo,
+      new THREE.MeshBasicMaterial({ color: '#F8FAFC', transparent: true, opacity: 0.95 })
+    );
+    this.webRope.visible = false;
+    this.scene.add(this.webRope);
+
     this.transformAura = new THREE.Mesh(
       new THREE.SphereGeometry(2.2, 20, 16),
       new THREE.MeshBasicMaterial({
-        color: '#38BDF8',
+        color: '#EF4444',
         wireframe: true,
         transparent: true,
         opacity: 0.85,
@@ -596,52 +812,140 @@ export class OpenWorldCityEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Trigger opening Spider-Bite Origin Cutscene dubbing safely on start
-    this.emitCutsceneVoice('intro', 'Kota 3D yang cerah! Tunggu... ada laba-laba jatuh dari atas!');
+    this.applyGraphicsSettings(save.settings);
+    // Trigger opening Burger & Coca-Cola Spider Origin Cutscene!
+    this.emitCutsceneVoice('walk_buy', 'Jalan-jalan sore, laper banget nih! Beli Burger sama Coca-Cola ah!');
 
     this.emitHud();
     this.lastTs = performance.now();
     this.scheduleNextFrame();
   }
 
-  private emitCutsceneVoice(stage: CutscenePhase, text: string) {
+  public applyGraphicsSettings(settings: GameSettings) {
+    const q = settings.graphicsQuality;
+    const maxDpr = q === 'ultra' ? 2 : q === 'hd' ? 1.5 : 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.shadowMap.enabled = q !== 'lite';
+    this.sunLight.castShadow = q !== 'lite';
+    if (q === 'ultra') {
+      this.renderer.toneMappingExposure = settings.enableBloom ? 1.32 : 1.22;
+      this.scene.environmentIntensity = 1.05;
+      this.sunLight.intensity = 2.65;
+    } else if (q === 'hd') {
+      this.renderer.toneMappingExposure = 1.12;
+      this.scene.environmentIntensity = 0.72;
+      this.sunLight.intensity = 2.25;
+    } else {
+      this.renderer.toneMappingExposure = 1.0;
+      this.scene.environmentIntensity = 0.48;
+      this.sunLight.intensity = 1.85;
+    }
+    const width = Math.max(320, this.container.clientWidth);
+    const height = Math.max(240, this.container.clientHeight);
+    this.renderer.setSize(width, height, false);
+  }
+
+  private emitCutsceneVoice(stage: string, text: string) {
     if (this.spokenStages.has(stage)) return;
     this.spokenStages.add(stage);
     this.cutsceneCaption = text;
-    if (stage === 'bite_cough') {
+    if (stage === 'vomit_a') {
+      audioEngine.playVomitGag();
       audioEngine.playCough();
-    } else if (stage === 'transform') {
+    } else if (stage === 'faint_b') {
+      audioEngine.playFaintThud();
+    } else if (stage === 'wake_up') {
       audioEngine.playPowerAura();
+    } else if (stage === 'hero_drop') {
+      audioEngine.playCutsceneSwoosh();
+    } else if (stage === 'hero_slam') {
+      audioEngine.playAsphaltSlam(1.25);
+      this.spawnAsphaltCrackImpact(this.px, this.pz, 1.35);
+      this.cameraShake = 0.85;
     }
     audioEngine.speakDubbingId(text);
+  }
+
+  private spawnAsphaltCrackImpact(x: number, z: number, scale = 1.15) {
+    const crack = buildAsphaltCrackMesh(scale);
+    crack.position.set(x, 0.02, z);
+    crack.rotation.y = Math.random() * Math.PI * 2;
+    this.scene.add(crack);
+    this.crackDecals.push({ mesh: crack, life: 28 });
+    if (this.crackDecals.length > 16) {
+      const oldest = this.crackDecals.shift();
+      if (oldest) {
+        this.scene.remove(oldest.mesh);
+      }
+    }
+
+    // Spawn flying dark asphalt & spark debris chunks!
+    const chunkGeo = new THREE.BoxGeometry(0.28, 0.16, 0.28);
+    const chunkMat = new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.9 });
+    for (let i = 0; i < 12; i += 1) {
+      const ang = (i / 12) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 4.5 + Math.random() * 6.5;
+      const chunk = new THREE.Mesh(chunkGeo, chunkMat);
+      chunk.position.set(x + Math.cos(ang) * 0.4, 0.25, z + Math.sin(ang) * 0.4);
+      this.scene.add(chunk);
+      this.debrisChunks.push({
+        mesh: chunk,
+        vx: Math.cos(ang) * spd,
+        vy: 5.5 + Math.random() * 5.0,
+        vz: Math.sin(ang) * spd,
+        rotX: (Math.random() - 0.5) * 14,
+        rotZ: (Math.random() - 0.5) * 14,
+        life: 1.1 + Math.random() * 0.4,
+      });
+    }
+    this.spawnHitRing(x, 0.35, z, '#FACC15');
+    this.panicPedestriansNear(x, z, 24);
+  }
+
+  private hideCutsceneProps() {
+    this.spiderBug.visible = false;
+    this.cutsceneBurger.visible = false;
+    this.cutsceneCola.visible = false;
+    this.dizzyStars.visible = false;
+    this.transformAura.visible = false;
+    this.vomitPuffs.forEach((p) => (p.visible = false));
   }
 
   public skipCutscene() {
     if (this.cutscenePhase === 'done') return;
     audioEngine.stopDubbing();
     this.cutscenePhase = 'done';
-    this.spiderBug.visible = false;
-    this.transformAura.visible = false;
-    if (!this.isSpiderMode) {
+    this.hideCutsceneProps();
+    if (!this.isSpiderMode && !this.isVenomMode) {
       this.applyCharacterSkin('spider', 'spider_default');
-      this.isSpiderMode = true;
     }
+    this.px = 0;
+    this.py = 0;
+    this.pz = 66;
+    this.yaw = Math.PI;
+    this.updateMissionBeacon();
     this.emitHud();
   }
 
   public replayCutscene() {
     audioEngine.stopDubbing();
     this.spokenStages.clear();
-    this.cutscenePhase = 'intro';
+    this.hideCutsceneProps();
+    this.cutscenePhase = 'walk_buy';
     this.cutsceneTime = 0;
+    this.isSkySwinging = false;
+    this.isLampZipping = false;
+    this.perchedLamp = null;
+    this.glideVx = 0;
+    this.glideVz = 0;
+    this.webRope.visible = false;
     this.setVehicle('foot');
+    this.applyCharacterSkin('fictor', 'fictor_default');
     this.px = 0;
     this.py = 0;
-    this.pz = 68;
-    this.yaw = Math.PI;
-    this.applyCharacterSkin(this.save.selectedCharacterId === 'spider' ? 'fictor' : this.save.selectedCharacterId, this.save.selectedCharacterId === 'spider' ? 'fictor_default' : this.save.selectedSkinId);
-    this.isSpiderMode = false;
-    this.emitCutsceneVoice('intro', 'Kota 3D yang cerah! Tunggu... ada laba-laba jatuh dari atas!');
+    this.pz = 70;
+    this.yaw = Math.PI / 2;
+    this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store, beli Burger sama Cola!');
     this.emitHud();
   }
 
@@ -649,6 +953,7 @@ export class OpenWorldCityEngine {
     this.activeCharId = characterId;
     this.activeSkinId = skinId;
     this.isSpiderMode = characterId === 'spider';
+    this.isVenomMode = characterId === 'venom';
     const parent = this.charRig.root.parent || this.playerRoot;
     parent.remove(this.charRig.root);
     this.charRig = buildCharacterRig(characterId, skinId);
@@ -673,8 +978,283 @@ export class OpenWorldCityEngine {
     } else {
       audioEngine.playPowerAura();
       this.applyCharacterSkin('spider', 'spider_default');
-      this.callbacks.onEventToast?.('Mode Spider-Hero Aktif! Tekan Jaring untuk menyerang!');
+      this.callbacks.onEventToast?.('Kostum Spiderme Aktif! Pakai Jaring & Terbang ke lampu!');
     }
+  }
+
+  public toggleVenomMode() {
+    audioEngine.unlock();
+    if (this.isVenomMode) {
+      const fallbackChar = this.save.selectedCharacterId === 'venom' ? 'fictor' : this.save.selectedCharacterId;
+      const fallbackSkin = this.save.selectedCharacterId === 'venom' ? 'fictor_default' : this.save.selectedSkinId;
+      this.applyCharacterSkin(fallbackChar, fallbackSkin);
+      this.callbacks.onEventToast?.('Mode Normal Aktif');
+    } else {
+      audioEngine.playPowerAura();
+      this.combatRedFlash = Math.max(this.combatRedFlash, 0.45);
+      this.applyCharacterSkin('venom', 'venom_default');
+      this.callbacks.onEventToast?.('Kostum VENOM Symbiote Aktif! Kekuatan 2x Lipat!');
+    }
+  }
+
+  private findNearestLamp(maxDist = 72): { x: number; y: number; z: number } | null {
+    let best: { x: number; y: number; z: number } | null = null;
+    let bestDist = maxDist;
+    for (const a of this.lampAnchors) {
+      const d = Math.hypot(a.x - this.px, a.z - this.pz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  // Mechanic 1: TERBANG (Pendulum Sky Web-Swing forward across city & buildings)
+  public triggerSkyWebSwing() {
+    if (this.cutscenePhase !== 'done') return;
+    if (this.vehicle !== 'foot') {
+      this.setVehicle('foot');
+    }
+    audioEngine.unlock();
+
+    // Cancel any tall-lamp zip/perch first so the two mechanics stay distinct
+    this.isLampZipping = false;
+    this.perchedLamp = null;
+
+    const dirX = Math.sin(this.yaw);
+    const dirZ = Math.cos(this.yaw);
+    this.skySwingAnchor = {
+      x: this.px + dirX * 26,
+      y: Math.max(26, this.py + 22),
+      z: this.pz + dirZ * 26,
+    };
+    this.isSkySwinging = true;
+    this.skySwingTimer = 0;
+    this.glideVx = dirX * 24;
+    this.glideVz = dirZ * 24;
+    this.grounded = false;
+    this.danceTimer = 0;
+    this.vy = 11.5;
+    (this.webRope.material as THREE.MeshBasicMaterial).color.set('#F8FAFC');
+    this.usedSkyOrLamp = true;
+    this.checkPatrolMissionDone();
+    audioEngine.playWebSwing();
+    this.emitHud();
+  }
+
+  // Mechanic 2: LAMPU (Taut grapple zip straight onto top of nearest tall street lamp!)
+  public triggerLampZip() {
+    if (this.cutscenePhase !== 'done') return;
+    if (this.vehicle !== 'foot') {
+      this.setVehicle('foot');
+    }
+    audioEngine.unlock();
+
+    this.isSkySwinging = false;
+    this.glideVx = 0;
+    this.glideVz = 0;
+
+    if (this.isLampZipping || this.perchedLamp) {
+      this.isLampZipping = false;
+      this.perchedLamp = null;
+      this.webRope.visible = false;
+      this.vy = 8.0;
+      this.grounded = false;
+      this.callbacks.onEventToast?.('Melompat turun dari lampu!');
+      this.emitHud();
+      return;
+    }
+
+    const best = this.findNearestLamp(72);
+    if (!best) {
+      this.callbacks.onEventToast?.('Dekati tiang lampu jalan dulu (dalam 72m)!');
+      return;
+    }
+
+    this.lampAnchorTarget = { x: best.x, y: 15.65, z: best.z };
+    this.isLampZipping = true;
+    this.lampZipTimer = 0;
+    this.grounded = false;
+    this.danceTimer = 0;
+    this.vy = 0;
+    this.usedSkyOrLamp = true;
+    (this.webRope.material as THREE.MeshBasicMaterial).color.set('#FDE047');
+    audioEngine.playWebSwing();
+    this.emitHud();
+  }
+
+  private panicPedestriansNear(ox: number, oz: number, radius = 22) {
+    for (const p of this.pedestrians) {
+      const dx = p.x - ox;
+      const dz = p.z - oz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < radius) {
+        const len = Math.max(0.2, dist);
+        p.panicTimer = 4.5 + Math.random() * 2.0;
+        p.panicVx = (dx / len) * (8.5 + Math.random() * 3.5);
+        p.panicVz = (dz / len) * (8.5 + Math.random() * 3.5);
+      }
+    }
+  }
+
+  private checkPatrolMissionDone() {
+    if (this.missionStep === 4 && this.commanderDefeated && this.usedSkyOrLamp) {
+      this.missionStep = 5;
+      this.callbacks.onCoinEarned(400, 220);
+      this.callbacks.onEventToast?.('Komandan Ninja Kalah (+400 Koin)! Maju lawan BOS MASTER NAGA!');
+      audioEngine.playDragonRoar();
+      this.updateMissionBeacon();
+    }
+  }
+
+  private damageNinja(nj: NinjaEnemy, dmg: number) {
+    if (nj.defeated) return;
+    nj.hp = Math.max(0, nj.hp - dmg);
+    nj.hitFlashTimer = 0.28;
+    audioEngine.playHit();
+    this.combatRedFlash = Math.max(this.combatRedFlash, 0.78);
+    this.spawnHitRing(nj.x, 1.45, nj.z, nj.isCommander ? '#F59E0B' : '#EF4444');
+    this.panicPedestriansNear(nj.x, nj.z, 22);
+
+    if (nj.hp <= 0) {
+      nj.defeated = true;
+      nj.rig.root.visible = false;
+      nj.respawnTimer = nj.isCommander ? 35 : 18;
+      this.heroPower += nj.isCommander ? 15 : 5;
+      if (nj.isCommander) {
+        this.commanderDefeated = true;
+        this.callbacks.onCoinEarned(300, 180);
+        audioEngine.playReward();
+        this.callbacks.onEventToast?.('Komandan Ninja Kalah! (+300 Koin)');
+        this.checkPatrolMissionDone();
+      } else {
+        this.ninjasDefeated += 1;
+        this.callbacks.onCoinEarned(75, 45);
+        audioEngine.playReward();
+        if (this.missionStep === 2 && this.ninjasDefeated >= this.ninjasTarget) {
+          this.missionStep = 3;
+          this.callbacks.onCoinEarned(250, 150);
+          this.callbacks.onEventToast?.('Geng Ninja Dikalahkan (+250 Koin)! Lanjut ke ARCADE MAHJONG!');
+          this.updateMissionBeacon();
+        } else {
+          this.callbacks.onEventToast?.(
+            `Ninja Kalah! (${Math.min(this.ninjasDefeated, this.ninjasTarget)}/${this.ninjasTarget})`
+          );
+        }
+      }
+      this.emitHud();
+    }
+  }
+
+  public triggerMeleeCombo() {
+    if (this.cutscenePhase !== 'done' || this.meleeCooldown > 0) return;
+    if (this.vehicle !== 'foot') {
+      this.setVehicle('foot');
+    }
+    audioEngine.unlock();
+    this.meleeCooldown = 0.24;
+    this.meleeAnimTimer = 0.34;
+    this.meleeComboStep = ((this.meleeComboStep + 1) % 3) as 0 | 1 | 2;
+    this.danceTimer = 0;
+    audioEngine.playPunchWhoosh(this.meleeComboStep);
+
+    // Auto-face nearest enemy/dummy/dragon within 7.5m for smooth combat feel
+    let bestTarget: { x: number; z: number; dist: number } | null = null;
+    for (const nj of this.ninjaEnemies) {
+      if (nj.defeated) continue;
+      const d = Math.hypot(nj.x - this.px, nj.z - this.pz);
+      if (d < 7.5 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: nj.x, z: nj.z, dist: d };
+    }
+    for (const dm of this.dummies) {
+      const d = Math.hypot(dm.x - this.px, dm.z - this.pz);
+      if (d < 6.0 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: dm.x, z: dm.z, dist: d };
+    }
+    if (!this.bossDefeated) {
+      const d = Math.hypot(this.dragonX - this.px, this.dragonZ - this.pz);
+      if (d < 9.5 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: this.dragonX, z: this.dragonZ, dist: d };
+    }
+    if (bestTarget && bestTarget.dist > 0.2) {
+      this.yaw = Math.atan2(bestTarget.x - this.px, bestTarget.z - this.pz);
+    }
+
+    // Small forward lunge when not perched on lamp
+    if (!this.perchedLamp && !this.isLampZipping) {
+      const lunge = this.resolveBuildingCollision(
+        this.px + Math.sin(this.yaw) * 1.45,
+        this.pz + Math.cos(this.yaw) * 1.45,
+        0.7
+      );
+      this.px = lunge.x;
+      this.pz = lunge.z;
+    }
+
+    const baseDmg = this.isVenomMode ? this.heroPower * 2.2 : this.isSpiderMode ? this.heroPower * 1.8 : this.heroPower * 1.25;
+    const hitX = this.px + Math.sin(this.yaw) * 1.8;
+    const hitZ = this.pz + Math.cos(this.yaw) * 1.8;
+    this.combatRedFlash = Math.max(this.combatRedFlash, 0.32);
+    this.panicPedestriansNear(this.px, this.pz, 20);
+
+    let hitSomething = false;
+    for (const nj of this.ninjaEnemies) {
+      if (!nj.defeated && Math.hypot(nj.x - hitX, nj.z - hitZ) < 4.2) {
+        this.damageNinja(nj, baseDmg);
+        hitSomething = true;
+      }
+    }
+    for (const dm of this.dummies) {
+      if (Math.hypot(dm.x - hitX, dm.z - hitZ) < 3.6) {
+        dm.wobble = 1;
+        this.trainingHits += 1;
+        this.heroPower += 6;
+        if (this.trainingHits % 3 === 0) this.heroLevel += 1;
+        audioEngine.playHit();
+        this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
+        this.spawnHitRing(dm.x, 1.5, dm.z, '#EF4444');
+        this.callbacks.onCoinEarned(30, 25);
+        if (this.missionStep === 1 && this.trainingHits >= 3) {
+          this.missionStep = 2;
+          this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
+          audioEngine.playReward();
+          this.updateMissionBeacon();
+        }
+        hitSomething = true;
+      }
+    }
+    if (!this.bossDefeated && Math.hypot(this.dragonX - hitX, this.dragonZ - hitZ) < 7.2) {
+      this.bossHp = Math.max(0, this.bossHp - baseDmg);
+      audioEngine.playHit();
+      this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
+      this.spawnHitRing(this.dragonX, 2.2, this.dragonZ, '#F87171');
+      hitSomething = true;
+      if (this.bossHp <= 0) {
+        this.bossDefeated = true;
+        this.dragonRig.group.visible = false;
+        audioEngine.playLevelClear();
+        this.callbacks.onCoinEarned(1000, 500);
+        this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
+        if (this.missionStep === 5) {
+          this.missionStep = 6;
+          this.updateMissionBeacon();
+        }
+      }
+    }
+
+    if (!hitSomething) {
+      this.spawnHitRing(hitX, this.py + 1.25, hitZ, '#FDA4AF');
+    }
+    this.emitHud();
+  }
+
+  private spawnHitRing(x: number, y: number, z: number, colorHex = '#EF4444') {
+    const mesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.6, 0.14, 8, 20),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 })
+    );
+    mesh.position.set(x, y, z);
+    mesh.rotation.x = Math.PI / 2;
+    this.scene.add(mesh);
+    this.hitRings.push({ mesh, life: 0.48, maxLife: 0.48 });
   }
 
   public notifyShopOpened() {
@@ -689,11 +1269,11 @@ export class OpenWorldCityEngine {
   }
 
   public notifyArcadePlayed() {
-    if (this.missionStep === 2) {
-      this.missionStep = 3;
+    if (this.missionStep === 3) {
+      this.missionStep = 4;
       this.callbacks.onCoinEarned(200, 120);
-      this.callbacks.onEventToast?.('Misi Arcade Selesai (+200 Koin)! Sekarang lawan BOS MASTER NAGA!');
-      audioEngine.playDragonRoar();
+      this.callbacks.onEventToast?.('Misi Arcade Selesai (+200 Koin)! Kalahkan Komandan Ninja & Coba Lampu/Terbang!');
+      audioEngine.playReward();
       this.updateMissionBeacon();
       this.emitHud();
     }
@@ -716,12 +1296,16 @@ export class OpenWorldCityEngine {
     audioEngine.playWebShot();
     this.webCooldown = 0.28;
     this.webShotAnimTimer = 0.25;
+    this.combatRedFlash = Math.max(this.combatRedFlash, 0.42);
+    this.panicPedestriansNear(this.px, this.pz, 20);
 
     const dirX = Math.sin(this.yaw);
     const dirZ = Math.cos(this.yaw);
     const bolt = new THREE.Mesh(
       new THREE.SphereGeometry(0.32, 10, 10),
-      new THREE.MeshBasicMaterial({ color: this.isSpiderMode ? '#E0F2FE' : '#FDE047' })
+      new THREE.MeshBasicMaterial({
+        color: this.isVenomMode ? '#0F172A' : this.isSpiderMode ? '#E0F2FE' : '#FDE047',
+      })
     );
     const sx = this.px + dirX * 1.1;
     const sy = this.py + 1.5;
@@ -736,9 +1320,9 @@ export class OpenWorldCityEngine {
       x: sx,
       y: sy,
       z: sz,
-      vx: dirX * 42,
+      vx: dirX * 44,
       vy: 0,
-      vz: dirZ * 42,
+      vz: dirZ * 44,
       life: 1.4,
       fromBoss: false,
     });
@@ -748,34 +1332,52 @@ export class OpenWorldCityEngine {
     if (this.missionStep === 0) {
       return {
         title: 'Misi 1: Toko Baju',
-        hint: 'Ikuti panah emas ke TOKO BAJU & coba ganti skin!',
+        hint: 'Ikuti panah emas ke TOKO BAJU & coba skin!',
         target: { x: LANDMARKS.shop.x, z: LANDMARKS.shop.z },
       };
     }
     if (this.missionStep === 1) {
       return {
-        title: `Misi 2: Dojo Latihan (${this.trainingHits}/3)`,
-        hint: 'Tembak boneka latihan dengan tombol Jaring!',
+        title: `Misi 2: Dojo (${this.trainingHits}/3)`,
+        hint: 'Serang boneka dojo pakai Pukul atau Jaring!',
         target: { x: LANDMARKS.dojo.x, z: LANDMARKS.dojo.z },
       };
     }
     if (this.missionStep === 2) {
+      const aliveNinja = this.ninjaEnemies.find((n) => !n.defeated && !n.isCommander);
       return {
-        title: 'Misi 3: Arcade Mahjong',
-        hint: 'Kunjungi ARCADE MAHJONG & main 1 spin (koin game)!',
+        title: `Misi 3: Geng Ninja (${Math.min(this.ninjasDefeated, this.ninjasTarget)}/${this.ninjasTarget})`,
+        hint: 'Kalahkan 5 Ninja Kota pakai Pukul/Jaring!',
+        target: aliveNinja ? { x: aliveNinja.x, z: aliveNinja.z } : { x: 14, z: 16 },
+      };
+    }
+    if (this.missionStep === 3) {
+      return {
+        title: 'Misi 4: Arcade Mahjong',
+        hint: 'Kunjungi ARCADE & main 1 spin (koin game)!',
         target: { x: LANDMARKS.arcade.x, z: LANDMARKS.arcade.z },
       };
     }
-    if (this.missionStep === 3 && !this.bossDefeated) {
+    if (this.missionStep === 4) {
+      const cmd = this.ninjaEnemies.find((n) => n.isCommander && !n.defeated);
       return {
-        title: 'Misi 4: Bos Master Naga',
+        title: 'Misi 5: Komandan Ninja',
+        hint: !this.commanderDefeated
+          ? 'Kalahkan Komandan Ninja di Plaza Pusat!'
+          : 'Pencet Lampu / Terbang untuk patroli kota!',
+        target: cmd ? { x: cmd.x, z: cmd.z } : { x: 16, z: -26 },
+      };
+    }
+    if (this.missionStep === 5 && !this.bossDefeated) {
+      return {
+        title: 'Misi 6: Bos Master Naga',
         hint: 'Ikuti panah ke ARENA NAGA & kalahkan Naga Roblox!',
         target: { x: this.dragonX, z: this.dragonZ },
       };
     }
     return {
       title: 'Jelajah Bebas Kota 3D',
-      hint: 'Naik mobil, cross, pesawat, joget, atau lawan Naga lagi!',
+      hint: 'Semua misi tamat! Lawan Ninja/Naga atau naik kendaraan!',
       target: this.bossDefeated ? null : { x: this.dragonX, z: this.dragonZ },
     };
   }
@@ -791,7 +1393,9 @@ export class OpenWorldCityEngine {
     this.guideArrow.visible = true;
     this.missionBeacon.position.set(meta.target.x, 18, meta.target.z);
     const mat = this.missionBeacon.material as THREE.MeshBasicMaterial;
-    mat.color.set(this.missionStep === 3 ? '#EF4444' : this.missionStep === 2 ? '#10B981' : '#FACC15');
+    mat.color.set(
+      this.missionStep === 5 ? '#EF4444' : this.missionStep === 4 || this.missionStep === 2 ? '#DC2626' : this.missionStep === 3 ? '#10B981' : '#FACC15'
+    );
   }
 
   private addBuilding(
@@ -887,15 +1491,15 @@ export class OpenWorldCityEngine {
       new THREE.MeshStandardMaterial({ map: towerTealTex, roughness: 0.4, metalness: 0.25 }),
     ];
 
-    // Base lush island landmass (460 x 460)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(460, 460), grassMat);
+    // Base lush island landmass (720 x 720)
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(720, 720), grassMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.05;
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // 1. SANTA MARIA BEACH & OCEAN
-    const beach = new THREE.Mesh(new THREE.PlaneGeometry(52, 460), sandMat);
+    // 1. SANTA MARIA BEACH, ANIMATED OCEAN WAVES, PULAU MERCUSUAR & JEMBATAN PANTAI!
+    const beach = new THREE.Mesh(new THREE.PlaneGeometry(54, 720), sandMat);
     beach.rotation.x = -Math.PI / 2;
     beach.position.set(-118, 0.02, 0);
     beach.receiveShadow = true;
@@ -903,56 +1507,94 @@ export class OpenWorldCityEngine {
 
     this.oceanMat = new THREE.MeshStandardMaterial({
       color: '#0284C7',
-      roughness: 0.18,
-      metalness: 0.22,
+      roughness: 0.16,
+      metalness: 0.25,
       transparent: true,
       opacity: 0.9,
     });
-    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(240, 560), this.oceanMat);
+    this.oceanMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaveTime = this.oceanTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uWaveTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           transformed.z += sin(transformed.x * 0.14 + uWaveTime * 2.2) * 0.34
+                          + cos(transformed.y * 0.11 + uWaveTime * 1.7) * 0.26;`
+        );
+    };
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(310, 740, 84, 110), this.oceanMat);
     ocean.rotation.x = -Math.PI / 2;
-    ocean.position.set(-260, -0.35, 0);
+    ocean.position.set(-295, -0.35, 0);
     this.scene.add(ocean);
 
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(56, 0.75, 11), woodMat);
-    pier.position.set(-148, 0.7, 25);
-    pier.receiveShadow = true;
-    this.scene.add(pier);
-    for (let px = -126; px >= -172; px -= 12) {
-      [-4.2, 4.2].forEach((pzOff) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.5, 0.65), woodMat);
-        post.position.set(px, 0.6, 25 + pzOff);
-        this.scene.add(post);
-      });
-    }
+    // North-South Urban Canal at x = -82 (with walkable/drivable City Canal Bridges!)
+    const canalWater = new THREE.Mesh(new THREE.PlaneGeometry(24, 680, 12, 72), this.oceanMat);
+    canalWater.rotation.x = -Math.PI / 2;
+    canalWater.position.set(-82, -0.28, 0);
+    this.scene.add(canalWater);
+
+    // Pulau Mercusuar (Lighthouse Island) offshore at x = -238, z = 25!
+    const islandSand = new THREE.Mesh(new THREE.CylinderGeometry(36, 40, 1.2, 24), sandMat);
+    islandSand.position.set(-238, -0.3, 25);
+    islandSand.receiveShadow = true;
+    const islandGrass = new THREE.Mesh(new THREE.CylinderGeometry(28, 30, 0.3, 24), grassMat);
+    islandGrass.position.set(-238, 0.35, 25);
+    islandGrass.receiveShadow = true;
+    this.scene.add(islandSand, islandGrass);
+
+    const lighthouse = buildLighthouseTowerMesh();
+    lighthouse.group.position.set(-244, 0.4, 25);
+    this.scene.add(lighthouse.group);
+    this.lighthouseBeacon = lighthouse.beacon;
+    this.colliders.push({ minX: -247.5, maxX: -240.5, minZ: 21.5, maxZ: 28.5, height: 22 });
+
+    // Jembatan Pantai (Arched Suspension Bridge from Santa Maria Beach to Pulau Mercusuar!)
+    const beachBridge = buildSuspensionBridgeMesh(88, 12.6);
+    beachBridge.position.set(-167, 1.85, 25);
+    this.scene.add(beachBridge);
+
+    // Two Jembatan Kota (Urban Overpass Bridges crossing the North-South Canal!)
+    [0, -65].forEach((bz) => {
+      const cityBridge = buildCityCanalBridgeMesh(36, 13);
+      cityBridge.position.set(-82, 1.45, bz);
+      this.scene.add(cityBridge);
+    });
+
     const umbColors = ['#EF4444', '#38BDF8', '#FACC15', '#EC4899'];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6), new THREE.MeshStandardMaterial({ color: '#F8FAFC' }));
       const top = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.85, 8), new THREE.MeshStandardMaterial({ color: umbColors[i % umbColors.length] }));
-      const uz = -75 + i * 32;
+      const uz = -115 + i * 34;
       pole.position.set(-116, 1.4, uz);
       top.position.set(-116, 2.85, uz);
       this.scene.add(pole, top);
       const palm = buildPalmTreeMesh();
-      palm.position.set(-96, 0, uz + 10);
+      palm.position.set(-100, 0, uz + 10);
       this.scene.add(palm);
     }
+    [-226, -248].forEach((ix, idx) => {
+      const p = buildPalmTreeMesh();
+      p.position.set(ix, 0.4, idx === 0 ? 12 : 38);
+      this.scene.add(p);
+    });
 
     // 2. WIDE CITY ROAD GRID
-    const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 340), roadMat);
+    const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(18, 460), roadMat);
     nsRoad.rotation.x = -Math.PI / 2;
     nsRoad.position.set(0, 0.04, -10);
     nsRoad.receiveShadow = true;
     this.scene.add(nsRoad);
 
-    const nsWest = new THREE.Mesh(new THREE.PlaneGeometry(14, 280), roadMat);
+    const nsWest = new THREE.Mesh(new THREE.PlaneGeometry(14, 380), roadMat);
     nsWest.rotation.x = -Math.PI / 2;
-    nsWest.position.set(-68, 0.04, -10);
+    nsWest.position.set(-56, 0.04, -10);
     this.scene.add(nsWest);
 
     [-65, 0, 55].forEach((rz) => {
-      const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(240, 14), plainRoadMat);
+      const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(310, 14), plainRoadMat);
       ewRoad.rotation.x = -Math.PI / 2;
-      ewRoad.position.set(20, 0.05, rz);
+      ewRoad.position.set(35, 0.05, rz);
       ewRoad.receiveShadow = true;
       this.scene.add(ewRoad);
     });
@@ -987,7 +1629,6 @@ export class OpenWorldCityEngine {
     });
 
     // 4. INTERACTIVE LANDMARK BUILDINGS: TOKO BAJU, DOJO, ARCADE, ARENA NAGA!
-    // Toko Baju (West side near Grove -> Downtown)
     this.addBuilding(
       LANDMARKS.shop.buildingX,
       LANDMARKS.shop.buildingZ,
@@ -1001,7 +1642,6 @@ export class OpenWorldCityEngine {
     this.addLandmarkSign(LANDMARKS.shop.buildingX + 7.2, 8.8, LANDMARKS.shop.buildingZ, shopTex, Math.PI / 2);
     this.addEntranceRing(LANDMARKS.shop.x, LANDMARKS.shop.z, '#FACC15', 3.4);
 
-    // Dojo Latihan (East side opposite Toko Baju)
     this.addBuilding(
       LANDMARKS.dojo.buildingX,
       LANDMARKS.dojo.buildingZ,
@@ -1015,7 +1655,6 @@ export class OpenWorldCityEngine {
     this.addLandmarkSign(LANDMARKS.dojo.buildingX - 7.2, 8.2, LANDMARKS.dojo.buildingZ, dojoTex, -Math.PI / 2);
     this.addEntranceRing(LANDMARKS.dojo.x, LANDMARKS.dojo.z, '#FB923C', 3.4);
 
-    // 3 Punchable Training Dummies in Dojo courtyard!
     [36, 42, 48].forEach((dz) => {
       const dm = buildTrainingDummyMesh();
       dm.position.set(14.5, 0, dz);
@@ -1024,7 +1663,6 @@ export class OpenWorldCityEngine {
       this.dummies.push({ mesh: dm, x: 14.5, z: dz, wobble: 0 });
     });
 
-    // Arcade Mahjong Hall (West Downtown)
     this.addBuilding(
       LANDMARKS.arcade.buildingX,
       LANDMARKS.arcade.buildingZ,
@@ -1038,7 +1676,6 @@ export class OpenWorldCityEngine {
     this.addLandmarkSign(LANDMARKS.arcade.buildingX + 7.2, 9.6, LANDMARKS.arcade.buildingZ, arcadeTex, Math.PI / 2);
     this.addEntranceRing(LANDMARKS.arcade.x, LANDMARKS.arcade.z, '#34D399', 3.4);
 
-    // Arena Naga Battle Ring (North Downtown Avenue)
     const arenaFloor = new THREE.Mesh(
       new THREE.CylinderGeometry(20, 21, 0.35, 32),
       new THREE.MeshStandardMaterial({ color: '#450A0A', roughness: 0.85 })
@@ -1057,15 +1694,17 @@ export class OpenWorldCityEngine {
 
     // 5. DOWNTOWN SKYSCRAPERS
     const towerSpecs: Array<[number, number, number, number, number]> = [
-      [-40, -38, 20, 46, 20],
-      [-42, -106, 22, 62, 22],
+      [-36, -38, 18, 46, 18],
+      [-38, -106, 20, 62, 20],
       [34, -32, 22, 54, 20],
       [42, -106, 22, 72, 22],
-      [-42, 22, 16, 28, 16],
+      [-38, 22, 14, 28, 16],
       [34, 20, 18, 32, 18],
       [0, -152, 34, 82, 22],
-      [-60, -150, 20, 44, 20],
+      [-52, -150, 18, 44, 18],
       [60, -150, 20, 38, 20],
+      [64, -195, 22, 58, 22],
+      [-34, -195, 22, 52, 22],
     ];
     towerSpecs.forEach(([bx, bz, bw, bh, bd], i) => {
       this.addBuilding(bx, bz, bw, bh, bd, towerMats[i % towerMats.length], '#1E293B', i < 4 || i === 6);
@@ -1083,52 +1722,134 @@ export class OpenWorldCityEngine {
     this.scene.add(fountain);
 
     // 6. BANDARA / AIRPORT RUNWAY
-    const runway = new THREE.Mesh(new THREE.PlaneGeometry(34, 155), plainRoadMat);
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(34, 175), plainRoadMat);
     runway.rotation.x = -Math.PI / 2;
-    runway.position.set(126, 0.06, 92);
+    runway.position.set(145, 0.06, 98);
     runway.receiveShadow = true;
     this.scene.add(runway);
-    for (let rz = 26; rz <= 156; rz += 18) {
+    for (let rz = 22; rz <= 172; rz += 18) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 8.5), new THREE.MeshBasicMaterial({ color: '#F8FAFC' }));
       dash.rotation.x = -Math.PI / 2;
-      dash.position.set(126, 0.08, rz);
+      dash.position.set(145, 0.08, rz);
       this.scene.add(dash);
     }
-    this.addBuilding(166, 78, 20, 11, 28, new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.6 }), '#475569');
-    this.addBuilding(164, 128, 10, 30, 10, new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.5 }), '#0284C7', true);
+    this.addBuilding(186, 78, 20, 11, 28, new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.6 }), '#475569');
+    this.addBuilding(184, 128, 10, 30, 10, new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.5 }), '#0284C7', true);
 
-    // 7. PERBUKITAN HIJAU, SAWAH & SIGN "KOTA 3D"
-    const hill1 = new THREE.Mesh(new THREE.ConeGeometry(48, 34, 7), new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.9 }));
-    hill1.position.set(138, 12, -125);
+    // 7. PERBUKITAN HIJAU, SAWAH, WIND-SWAYING 3D GRASS & SIGN "KOTA 3D"
+    const hill1 = new THREE.Mesh(new THREE.ConeGeometry(54, 38, 8), new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.9 }));
+    hill1.position.set(168, 14, -145);
     this.scene.add(hill1);
 
     const signPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 14),
       new THREE.MeshBasicMaterial({ map: signTex, transparent: true, side: THREE.DoubleSide })
     );
-    signPlane.position.set(132, 26, -86);
+    signPlane.position.set(152, 26, -96);
     signPlane.rotation.y = -0.35;
     this.scene.add(signPlane);
 
-    for (let sx = 86; sx <= 160; sx += 26) {
+    for (let sx = 86; sx <= 190; sx += 26) {
       const sawah = buildRobloxSawahPatchMesh(22, 18);
       sawah.position.set(sx, 0.1, -36);
       this.scene.add(sawah);
     }
-    for (let i = 0; i < 24; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       const t = buildRobloxTreeMesh(i);
-      const tx = i < 12 ? 78 + (i % 4) * 26 : -88 + (i % 3) * 18;
-      const tz = i < 12 ? -10 - Math.floor(i / 4) * 32 : -130 + Math.floor((i - 12) / 3) * 58;
+      const tx = i < 16 ? 78 + (i % 4) * 32 : -105 + (i % 2) * 14;
+      const tz = i < 16 ? -10 - Math.floor(i / 4) * 36 : -170 + Math.floor((i - 16) / 2) * 52;
       t.position.set(tx, 0, tz);
       t.scale.setScalar(1.15 + (i % 3) * 0.25);
       this.scene.add(t);
     }
 
-    // Animated drifting blocky clouds!
-    for (let c = 0; c < 18; c += 1) {
+    // Instanced Wind-Swaying 3D Grass Tufts across parks, hills, coastal lawns & island!
+    const grassCount = this.save.settings.graphicsQuality === 'lite' ? 650 : 1450;
+    const bladeGeo = new THREE.ConeGeometry(0.16, 0.78, 3);
+    bladeGeo.translate(0, 0.39, 0);
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      roughness: 0.75,
+      metalness: 0.02,
+    });
+    bladeMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrassTime = this.grassTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uGrassTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           float hNorm = clamp(position.y / 0.78, 0.0, 1.0);
+           vec4 instPos = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+           float gust = sin(uGrassTime * 2.5 + instPos.x * 0.14 + instPos.z * 0.12);
+           transformed.x += gust * 0.24 * hNorm * hNorm;
+           transformed.z += cos(uGrassTime * 2.0 + instPos.z * 0.16) * 0.12 * hNorm * hNorm;`
+        );
+    };
+    const grassMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, grassCount);
+    const dummyObj = new THREE.Object3D();
+    const gColor = new THREE.Color();
+    const grassPalette = ['#16A34A', '#22C55E', '#4ADE80', '#15803D'];
+    let placed = 0;
+    let seed = 17;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    while (placed < grassCount) {
+      const zone = placed % 4;
+      let gx = 0;
+      let gz = 0;
+      if (zone === 0) {
+        // Green Hills & Sawah East
+        gx = 72 + rand() * 160;
+        gz = -210 + rand() * 230;
+      } else if (zone === 1) {
+        // Grove Street & City Parks
+        gx = -48 + rand() * 110;
+        gz = 78 + rand() * 145;
+      } else if (zone === 2) {
+        // Coastal dunes near Santa Maria Beach
+        gx = -108 + rand() * 16;
+        gz = -180 + rand() * 340;
+      } else {
+        // Pulau Mercusuar grassy center
+        const ang = rand() * Math.PI * 2;
+        const rad = 6 + rand() * 20;
+        gx = -238 + Math.cos(ang) * rad;
+        gz = 25 + Math.sin(ang) * rad;
+      }
+      // Keep clear of main asphalt roads
+      if (Math.abs(gx) < 11 || Math.abs(gx + 56) < 9 || Math.abs(gz) < 9 || Math.abs(gz - 55) < 9 || Math.abs(gz + 65) < 9) {
+        continue;
+      }
+      const gy = zone === 3 ? 0.45 : 0;
+      dummyObj.position.set(gx, gy, gz);
+      dummyObj.rotation.set(0, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+      const sc = 0.85 + rand() * 0.35;
+      dummyObj.scale.set(sc, sc * (0.9 + rand() * 0.55), sc);
+      dummyObj.updateMatrix();
+      grassMesh.setMatrixAt(placed, dummyObj.matrix);
+      gColor.set(grassPalette[placed % grassPalette.length]);
+      grassMesh.setColorAt(placed, gColor);
+      placed += 1;
+    }
+    grassMesh.instanceMatrix.needsUpdate = true;
+    if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+    grassMesh.computeBoundingSphere();
+    this.scene.add(grassMesh);
+
+    // Animated drifting & day/night-tintable clouds!
+    for (let c = 0; c < 24; c += 1) {
       const cloud = buildRobloxCloudMesh();
-      cloud.position.set(-200 + (c % 6) * 84, 62 + (c % 3) * 19, -180 + Math.floor(c / 6) * 125);
-      cloud.scale.setScalar(2.4 + (c % 2) * 0.8);
+      cloud.position.set(-280 + (c % 6) * 112, 68 + (c % 3) * 20, -240 + Math.floor(c / 6) * 145);
+      cloud.scale.setScalar(2.6 + (c % 2) * 0.9);
+      cloud.traverse((obj) => {
+        const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m && m.isMeshStandardMaterial && !this.cloudMats.includes(m)) {
+          this.cloudMats.push(m);
+        }
+      });
       this.scene.add(cloud);
       this.driftingClouds.push(cloud);
     }
@@ -1136,8 +1857,8 @@ export class OpenWorldCityEngine {
     // 8. STUNT JUMP RAMPS
     const rampSpots: Array<[number, number, number, number, number]> = [
       [0, 18, 4.2, 5.5, 3.2],
-      [-68, -28, 4.0, 5.5, 3.0],
-      [126, 48, 5.0, 6.5, 3.6],
+      [-56, -28, 4.0, 5.5, 3.0],
+      [145, 48, 5.0, 6.5, 3.6],
       [62, 0, 4.2, 5.5, 2.8],
     ];
     for (const [rx, rz, halfW, halfL, height] of rampSpots) {
@@ -1149,12 +1870,55 @@ export class OpenWorldCityEngine {
       this.ramps.push({ x: rx, z: rz, halfW, halfL, height });
     }
 
+    // 8b. WARUNG BURGER STAND / STORE (Opening Cutscene Location at Grove Street!)
+    const burgerStand = buildBurgerStandMesh();
+    burgerStand.position.set(8.6, 0, 63.0);
+    burgerStand.rotation.y = -Math.PI / 2;
+    this.scene.add(burgerStand);
+    this.colliders.push({ minX: 6.8, maxX: 10.6, minZ: 60.2, maxZ: 65.8, height: 4.5 });
+
+    // 8c. TALL STREET LAMPS ("Lampu Panjang" — Web-Swing Anchor Points + Night Glow!)
+    const lampPositions: Array<[number, number, number]> = [
+      [-9.5, 62, Math.PI / 2],
+      [9.5, 48, -Math.PI / 2],
+      [-9.5, 36, Math.PI / 2],
+      [9.5, 22, -Math.PI / 2],
+      [-9.5, 10, Math.PI / 2],
+      [9.5, -10, -Math.PI / 2],
+      [-9.5, -24, Math.PI / 2],
+      [9.5, -38, -Math.PI / 2],
+      [-9.5, -52, Math.PI / 2],
+      [9.5, -68, -Math.PI / 2],
+      [-18, -80, 0.6],
+      [18, -80, -0.6],
+      [-32, 0, Math.PI],
+      [32, 0, Math.PI],
+      [-50, 28, Math.PI / 2],
+      [-50, -18, Math.PI / 2],
+      [14, 72, -Math.PI / 2],
+      [-14, 72, Math.PI / 2],
+      [-115, 25, Math.PI / 2],
+      [-218, 25, Math.PI / 2],
+    ];
+    for (const [lx, lz, rotY] of lampPositions) {
+      const lamp = buildStreetLampMesh(15.5);
+      lamp.position.set(lx, 0, lz);
+      lamp.rotation.y = rotY;
+      const bulbMesh = lamp.children[lamp.children.length - 1] as THREE.Mesh | undefined;
+      if (bulbMesh && (bulbMesh.material as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        this.nightLampMats.push(bulbMesh.material as THREE.MeshStandardMaterial);
+      }
+      this.scene.add(lamp);
+      this.lampAnchors.push({ x: lx, y: 15.2, z: lz });
+    }
+
     // 9. PARKED DRIVEABLE VEHICLES
     this.spawnParkedVehicle('v_car_grove', 'car', -6, 0, 68, Math.PI, '#EF4444');
     this.spawnParkedVehicle('v_car_dt', 'car', 6, 0, -10, 0, '#38BDF8');
-    this.spawnParkedVehicle('v_cross_grove', 'cross', 6, 0, 68, Math.PI, '#F97316');
+    this.spawnParkedVehicle('v_cross_grove', 'cross', 6, 0, 74, Math.PI, '#F97316');
+    this.spawnParkedVehicle('v_cross_island', 'cross', -222, 0.4, 25, -Math.PI / 2, '#10B981');
     this.spawnParkedVehicle('v_cross_hill', 'cross', 98, 0, -22, 0.6, '#22C55E');
-    this.spawnParkedVehicle('v_plane_air', 'plane', 126, 0, 132, Math.PI, '#FACC15');
+    this.spawnParkedVehicle('v_plane_air', 'plane', 145, 0, 142, Math.PI, '#FACC15');
 
     // 10. COLLECTIBLE COINS & SKY RINGS
     const coinCoords: Array<[number, number, number]> = [
@@ -1165,12 +1929,13 @@ export class OpenWorldCityEngine {
       [-12, 1.3, 42],
       [12, 1.3, 42],
       [-12, 1.3, -14],
-      [-68, 1.3, 10],
-      [-68, 1.3, -45],
+      [-56, 1.3, 10],
+      [-82, 4.1, 0],
       [-118, 1.3, 25],
-      [-148, 2.2, 25],
-      [126, 1.5, 95],
-      [126, 26, 20],
+      [-167, 5.2, 25],
+      [-232, 1.8, 25],
+      [145, 1.5, 95],
+      [145, 26, 20],
       [40, 32, -65],
       [98, 1.4, -36],
       [128, 1.4, -36],
@@ -1227,20 +1992,85 @@ export class OpenWorldCityEngine {
         dir: i % 2 === 0 ? 1 : -1,
         speed: 0.045 + (i % 4) * 0.014,
         phase: i * 1.1,
+        panicTimer: 0,
+        panicVx: 0,
+        panicVz: 0,
       });
     });
 
-    // 8 Colorful AI Traffic Cars (pengemudi!) cruising cleanly on roads
+    // 7 Street Ninjas + 1 Crimson Komandan Ninja patrolling the city!
+    const ninjaCoords: Array<{ x: number; z: number; isCommander: boolean }> = [
+      { x: 16, z: 16, isCommander: false },
+      { x: -16, z: 14, isCommander: false },
+      { x: 24, z: -12, isCommander: false },
+      { x: -24, z: -32, isCommander: false },
+      { x: 36, z: -48, isCommander: false },
+      { x: -48, z: 18, isCommander: false },
+      { x: 42, z: 22, isCommander: false },
+      { x: 16, z: -26, isCommander: true },
+    ];
+    ninjaCoords.forEach((nc, idx) => {
+      const rig = buildNinjaEnemyRig(nc.isCommander);
+      rig.root.position.set(nc.x, 0, nc.z);
+      this.scene.add(rig.root);
+      this.ninjaEnemies.push({
+        rig,
+        x: nc.x,
+        z: nc.z,
+        homeX: nc.x,
+        homeZ: nc.z,
+        yaw: 0,
+        hp: nc.isCommander ? 220 : 85,
+        maxHp: nc.isCommander ? 220 : 85,
+        isCommander: nc.isCommander,
+        attackTimer: 1.5 + idx * 0.25,
+        panicTimer: 0,
+        respawnTimer: 0,
+        defeated: false,
+        hitFlashTimer: 0,
+        patrolPhase: idx * 1.3,
+      });
+    });
+
+    // 4. AI Marvel Parody Superhero Allies patrolling & fighting Ninjas in the city!
+    const allyDefs: Array<{ charId: CharacterId; skinId: string; label: string; x: number; z: number }> = [
+      { charId: 'roblox', skinId: 'cten_default', label: 'Cten Amarta', x: -16, z: 24 },
+      { charId: 'runner', skinId: 'hulek_default', label: 'Hulek', x: 18, z: -8 },
+      { charId: 'robot', skinId: 'ironion_default', label: 'Ironion', x: -24, z: -26 },
+      { charId: 'venom', skinId: 'venom_default', label: 'Vidoom', x: 22, z: -48 },
+    ];
+    allyDefs.forEach((ad, idx) => {
+      const rig = buildCharacterRig(ad.charId, ad.skinId);
+      const tag = createNameTagSprite(ad.label);
+      tag.position.set(0, 2.85, 0);
+      rig.root.add(tag);
+      rig.root.position.set(ad.x, 0, ad.z);
+      this.scene.add(rig.root);
+      this.heroAllies.push({
+        rig,
+        label: ad.label,
+        x: ad.x,
+        z: ad.z,
+        homeX: ad.x,
+        homeZ: ad.z,
+        yaw: 0,
+        attackTimer: 0.6 + idx * 0.25,
+        punchAnimTimer: 0,
+        phase: idx * 1.4,
+      });
+    });
+
+    // 8 Colorful AI Traffic Cars cruising cleanly on roads & bridges
     const carColors = ['#EF4444', '#38BDF8', '#FACC15', '#10B981', '#A855F7', '#F97316', '#EC4899', '#F8FAFC'];
     const trafficDefs: Array<{ axis: 'x' | 'z'; lanePos: number; min: number; max: number; start: number; speed: number; dir: 1 | -1 }> = [
-      { axis: 'x', lanePos: -3.2, min: -85, max: 110, start: -40, speed: 15, dir: 1 },
-      { axis: 'x', lanePos: 3.2, min: -85, max: 110, start: 60, speed: 13, dir: -1 },
-      { axis: 'x', lanePos: 51.8, min: -85, max: 95, start: 20, speed: 12, dir: 1 },
-      { axis: 'x', lanePos: 58.2, min: -85, max: 95, start: -50, speed: 14, dir: -1 },
-      { axis: 'x', lanePos: -68.2, min: -85, max: 105, start: 10, speed: 16, dir: 1 },
-      { axis: 'x', lanePos: -61.8, min: -85, max: 105, start: -30, speed: 13, dir: -1 },
-      { axis: 'z', lanePos: -64.8, min: -120, max: 110, start: -60, speed: 17, dir: 1 },
-      { axis: 'z', lanePos: -71.2, min: -120, max: 110, start: 50, speed: 15, dir: -1 },
+      { axis: 'x', lanePos: -3.2, min: -105, max: 110, start: -40, speed: 15, dir: 1 },
+      { axis: 'x', lanePos: 3.2, min: -105, max: 110, start: 60, speed: 13, dir: -1 },
+      { axis: 'x', lanePos: 51.8, min: -55, max: 95, start: 20, speed: 12, dir: 1 },
+      { axis: 'x', lanePos: 58.2, min: -55, max: 95, start: -30, speed: 14, dir: -1 },
+      { axis: 'x', lanePos: -68.2, min: -105, max: 105, start: 10, speed: 16, dir: 1 },
+      { axis: 'x', lanePos: -61.8, min: -105, max: 105, start: -30, speed: 13, dir: -1 },
+      { axis: 'z', lanePos: -52.8, min: -120, max: 110, start: -60, speed: 17, dir: 1 },
+      { axis: 'z', lanePos: -59.2, min: -120, max: 110, start: 50, speed: 15, dir: -1 },
     ];
     trafficDefs.forEach((def, idx) => {
       const rig = buildSportsCarMesh(carColors[idx % carColors.length]);
@@ -1293,7 +2123,7 @@ export class OpenWorldCityEngine {
       })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, 0.14, z);
+    ring.position.set(x, y + 0.14, z);
     this.scene.add(ring);
 
     this.parkedVehicles.push({ id, kind, x, y, z, yaw, mesh, ring });
@@ -1304,8 +2134,11 @@ export class OpenWorldCityEngine {
     if (Math.hypot(x - LANDMARKS.shop.x, z - LANDMARKS.shop.z) < 12) return 'Toko Baju & Skin';
     if (Math.hypot(x - LANDMARKS.dojo.x, z - LANDMARKS.dojo.z) < 12) return 'Dojo Latihan Hero';
     if (Math.hypot(x - LANDMARKS.arcade.x, z - LANDMARKS.arcade.z) < 12) return 'Arcade Mahjong';
+    if (x < -200) return 'Pulau Mercusuar';
+    if (x < -123 && z >= 18 && z <= 32) return 'Jembatan Pantai';
     if (x < -92) return 'Pantai Santa Maria';
-    if (x > 82 && z > 12) return 'Bandara Kota 3D';
+    if (x >= -100 && x <= -64 && (Math.abs(z) < 8 || Math.abs(z + 65) < 8)) return 'Jembatan Kota';
+    if (x > 96 && z > 12) return 'Bandara Kota 3D';
     if (x > 65 && z <= -12) return 'Bukit & Sawah Hijau';
     if (z > 52 && Math.abs(x) < 60) return 'Grove Street';
     return 'Pusat Kota Downtown';
@@ -1509,11 +2342,32 @@ export class OpenWorldCityEngine {
       audioEngine.playCarHorn();
       return;
     }
-    if (this.vehicle === 'foot' && this.grounded) {
-      this.vy = this.isSpiderMode ? 14.5 : 11.4;
-      this.grounded = false;
-      this.danceTimer = 0;
-      audioEngine.playJump();
+    if (this.vehicle === 'foot') {
+      if (this.isSkySwinging) {
+        this.isSkySwinging = false;
+        this.webRope.visible = false;
+        this.vy = 13.5;
+        this.grounded = false;
+        audioEngine.playJump();
+        this.emitHud();
+        return;
+      }
+      if (this.isLampZipping || this.perchedLamp) {
+        this.isLampZipping = false;
+        this.perchedLamp = null;
+        this.webRope.visible = false;
+        this.vy = 13.5;
+        this.grounded = false;
+        audioEngine.playJump();
+        this.emitHud();
+        return;
+      }
+      if (this.grounded) {
+        this.vy = this.isSpiderMode || this.isVenomMode ? 14.5 : 11.4;
+        this.grounded = false;
+        this.danceTimer = 0;
+        audioEngine.playJump();
+      }
     } else if (this.vehicle === 'cross' && this.grounded) {
       this.vy = 12.8;
       this.grounded = false;
@@ -1531,6 +2385,9 @@ export class OpenWorldCityEngine {
     if (k === ' ') this.triggerJumpOrHorn();
     if (k === 'e') this.enterOrExitNearbyVehicle();
     if (k === 'f') this.triggerWebAttack();
+    if (k === 'v' || k === 'j') this.triggerMeleeCombo();
+    if (k === 'g') this.triggerSkyWebSwing();
+    if (k === 'l') this.triggerLampZip();
     if (k === 'h' && this.vehicle === 'car') audioEngine.playCarHorn();
   };
 
@@ -1556,8 +2413,8 @@ export class OpenWorldCityEngine {
   };
 
   private resolveBuildingCollision(nextX: number, nextZ: number, radius: number): { x: number; z: number } {
-    let rx = Math.max(-195, Math.min(195, nextX));
-    let rz = Math.max(-195, Math.min(195, nextZ));
+    let rx = Math.max(-295, Math.min(295, nextX));
+    let rz = Math.max(-295, Math.min(295, nextZ));
     for (const c of this.colliders) {
       if (this.py >= c.height + 0.5) continue;
       if (rx + radius > c.minX && rx - radius < c.maxX && rz + radius > c.minZ && rz - radius < c.maxZ) {
@@ -1575,25 +2432,133 @@ export class OpenWorldCityEngine {
     return { x: rx, z: rz };
   }
 
-  private sampleRampHeight(x: number, z: number): number {
+  private sampleSurfaceHeight(x: number, z: number): number {
+    // 1. Stunt Ramps
     for (const r of this.ramps) {
       if (Math.abs(x - r.x) <= r.halfW && Math.abs(z - r.z) <= r.halfL) {
         const f = Math.max(0, Math.min(1, (r.z + r.halfL - z) / (r.halfL * 2)));
         return f * r.height;
       }
     }
+    // 2. Jembatan Pantai (Santa Maria Beach <-> Pulau Mercusuar: x in [-211, -123], z in [18.5, 31.5])
+    if (x >= -211 && x <= -123 && z >= 18.5 && z <= 31.5) {
+      return 1.88;
+    }
+    // 3. Pulau Mercusuar raised grass deck
+    if (Math.hypot(x + 238, z - 25) < 36) {
+      return Math.hypot(x + 238, z - 25) < 28 ? 0.5 : 0.25;
+    }
+    // 4. Jembatan Kota overpasses across North-South Canal (x in [-100, -64], z near 0 or -65)
+    if (x >= -100 && x <= -64 && (Math.abs(z) <= 6.6 || Math.abs(z + 65) <= 6.6)) {
+      return 1.48;
+    }
+    // 5. Shallow wade depth inside Canal or Ocean away from bridges/island
+    if (Math.abs(x + 82) < 11.5 || x < -144) {
+      return -0.25;
+    }
     return 0;
   }
 
-  private stepLivingWorld(dt: number) {
-    // 1. Drifting clouds across sky
-    for (const c of this.driftingClouds) {
-      c.position.x += dt * 2.2;
-      if (c.position.x > 240) c.position.x = -240;
+  private updateDayNightClock(dt: number) {
+    // Fast real-time cycle: ~60 seconds = full 24h Pagi -> Siang -> Sore -> Malam!
+    this.gameTimeMinutes = (this.gameTimeMinutes + dt * 24) % 1440;
+    const hour = this.gameTimeMinutes / 60;
+    const dayAngle = ((hour - 6) / 24) * Math.PI * 2;
+    const sunElev = Math.sin(dayAngle);
+
+    if (sunElev >= 0.25) {
+      const f = Math.min(1, (sunElev - 0.25) / 0.75);
+      _cTop.lerpColors(_sunsetTop, _noonTop, f);
+      _cMid.lerpColors(_sunsetMid, _noonMid, f);
+      _cHor.lerpColors(_sunsetHor, _noonHor, f);
+    } else if (sunElev >= -0.15) {
+      const f = (sunElev + 0.15) / 0.4;
+      _cTop.lerpColors(_nightTop, _sunsetTop, f);
+      _cMid.lerpColors(_nightMid, _sunsetMid, f);
+      _cHor.lerpColors(_nightHor, _sunsetHor, f);
+    } else {
+      _cTop.copy(_nightTop);
+      _cMid.copy(_nightMid);
+      _cHor.copy(_nightHor);
     }
 
-    // 2. Pedestrians strolling sidewalks
+    (this.skyMat.uniforms.uTop.value as THREE.Color).copy(_cTop);
+    (this.skyMat.uniforms.uMid.value as THREE.Color).copy(_cMid);
+    (this.skyMat.uniforms.uHorizon.value as THREE.Color).copy(_cHor);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(_cHor).lerp(_cMid, 0.35);
+    }
+
+    const daylightFactor = Math.max(0.24, Math.min(1, (sunElev + 0.45) / 1.25));
+    const nightFactor = Math.max(0, Math.min(1, (-sunElev + 0.1) / 0.55));
+    this.hemiLight.intensity = 0.46 + daylightFactor * 0.72;
+    this.sunLight.intensity = 0.48 + daylightFactor * 1.85;
+    this.sunLight.color.copy(
+      sunElev > 0.25 ? _sunLightDay : sunElev > -0.1 ? _sunLightDusk : _sunLightNight
+    );
+
+    if (this.sunSprite && this.sunCore) {
+      const sx = Math.cos(dayAngle) * 240;
+      const sy = Math.max(-55, sunElev * 240);
+      this.sunSprite.position.set(sx, sy, -240);
+      this.sunCore.position.set(sx, sy, -240);
+      this.sunSprite.visible = sy > -10;
+      this.sunCore.visible = sy > -10;
+    }
+
+    if (this.moonMesh && this.starField) {
+      const moonAngle = dayAngle + Math.PI;
+      const moonElev = Math.sin(moonAngle);
+      this.moonMesh.position.set(Math.cos(moonAngle) * 240, Math.max(-40, moonElev * 220), -235);
+      this.moonMesh.visible = moonElev > -0.05;
+      (this.starField.material as THREE.PointsMaterial).opacity = nightFactor * 0.92;
+      this.starField.visible = nightFactor > 0.04;
+    }
+
+    // Tint clouds gently for sunrise/sunset/night & boost street lamp bulbs at night!
+    for (const cm of this.cloudMats) {
+      if (sunElev > 0.25) cm.color.lerp(_cloudDay, Math.min(1, dt * 4));
+      else if (sunElev > -0.12) cm.color.lerp(_cloudDusk, Math.min(1, dt * 4));
+      else cm.color.lerp(_cloudNight, Math.min(1, dt * 4));
+    }
+    const lampGlow = 0.9 + nightFactor * 2.2;
+    for (const lm of this.nightLampMats) {
+      lm.emissiveIntensity = lampGlow;
+    }
+  }
+
+  private stepLivingWorld(dt: number) {
+    this.oceanTimeUniform.value = this.animTime;
+    this.grassTimeUniform.value = this.animTime;
+    this.updateDayNightClock(dt);
+
+    // 1. Drifting clouds across wide sky & rotating Lighthouse Beacon
+    for (const c of this.driftingClouds) {
+      c.position.x += dt * 2.4;
+      if (c.position.x > 340) c.position.x = -340;
+    }
+    if (this.lighthouseBeacon) {
+      this.lighthouseBeacon.rotation.y += dt * 1.4;
+    }
+
+    // 2. Pedestrians strolling sidewalks OR frantic scatter ("lari kocar-kacir"!) with smooth damping
     for (const p of this.pedestrians) {
+      if (p.panicTimer > 0) {
+        p.panicTimer = Math.max(0, p.panicTimer - dt);
+        const nextP = this.resolveBuildingCollision(p.x + p.panicVx * dt, p.z + p.panicVz * dt, 0.5);
+        p.x = nextP.x;
+        p.z = nextP.z;
+        const py = this.sampleSurfaceHeight(p.x, p.z);
+        p.rig.group.position.set(p.x, py, p.z);
+        const targetYaw = Math.atan2(p.panicVx, p.panicVz);
+        let diff = targetYaw - p.rig.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        p.rig.group.rotation.y += diff * Math.min(1, dt * 10);
+        animatePedestrianRig(p.rig, 'panic', this.animTime * 6.5 + p.phase, dt);
+        continue;
+      }
+
       p.t += p.dir * p.speed * dt;
       if (p.t >= 1) {
         p.t = 1;
@@ -1608,13 +2573,153 @@ export class OpenWorldCityEngine {
       const dz = (p.bz - p.az) * p.dir;
       p.x = nx;
       p.z = nz;
-      p.rig.group.position.set(nx, 0, nz);
-      p.rig.group.rotation.y = Math.atan2(dx, dz);
-      const sw = Math.sin(this.animTime * 6.5 + p.phase) * 0.55;
-      p.rig.leftLeg.rotation.x = sw;
-      p.rig.rightLeg.rotation.x = -sw;
-      p.rig.leftArm.rotation.x = -sw * 0.85;
-      p.rig.rightArm.rotation.x = sw * 0.85;
+      const ny = this.sampleSurfaceHeight(nx, nz);
+      p.rig.group.position.set(nx, ny, nz);
+      const targetYaw = Math.atan2(dx, dz);
+      let diff = targetYaw - p.rig.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      p.rig.group.rotation.y += diff * Math.min(1, dt * 8);
+      animatePedestrianRig(p.rig, 'walk', this.animTime * 6.5 + p.phase, dt);
+    }
+
+    // 2A. AI Marvel-Parody Superhero Allies assisting against Ninjas!
+    for (const ally of this.heroAllies) {
+      if (ally.punchAnimTimer > 0) ally.punchAnimTimer = Math.max(0, ally.punchAnimTimer - dt);
+      let nearestNinja: NinjaEnemy | null = null;
+      let nearestDist = 42;
+      for (const nj of this.ninjaEnemies) {
+        if (nj.defeated) continue;
+        const d = Math.hypot(nj.x - ally.x, nj.z - ally.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestNinja = nj;
+        }
+      }
+
+      if (nearestNinja && this.cutscenePhase === 'done') {
+        const dx = nearestNinja.x - ally.x;
+        const dz = nearestNinja.z - ally.z;
+        ally.yaw = Math.atan2(dx, dz);
+        if (nearestDist > 3.2) {
+          const nextA = this.resolveBuildingCollision(
+            ally.x + Math.sin(ally.yaw) * 9.5 * dt,
+            ally.z + Math.cos(ally.yaw) * 9.5 * dt,
+            0.75
+          );
+          ally.x = nextA.x;
+          ally.z = nextA.z;
+          animateCharacterRig(ally.rig, 'Run', this.animTime + ally.phase, dt);
+        } else {
+          ally.attackTimer -= dt;
+          if (ally.attackTimer <= 0) {
+            ally.attackTimer = 1.4;
+            ally.punchAnimTimer = 0.35;
+            this.damageNinja(nearestNinja, 22);
+          }
+          animateCharacterRig(
+            ally.rig,
+            ally.punchAnimTimer > 0 ? 'MeleePunch1' : 'Idle',
+            this.animTime + ally.phase,
+            dt
+          );
+        }
+      } else {
+        const patAng = this.animTime * 0.45 + ally.phase;
+        const tx = ally.homeX + Math.cos(patAng) * 10;
+        const tz = ally.homeZ + Math.sin(patAng) * 10;
+        ally.yaw = Math.atan2(tx - ally.x, tz - ally.z);
+        ally.x += (tx - ally.x) * Math.min(1, dt * 1.8);
+        ally.z += (tz - ally.z) * Math.min(1, dt * 1.8);
+        animateCharacterRig(ally.rig, 'Run', this.animTime + ally.phase, dt);
+      }
+      ally.rig.root.position.set(ally.x, this.sampleSurfaceHeight(ally.x, ally.z), ally.z);
+      ally.rig.root.rotation.y = ally.yaw;
+    }
+
+    // 2B. Ninja Enemies Patrol, Combat AI, & Shuriken Throw
+    for (const nj of this.ninjaEnemies) {
+      if (nj.defeated) {
+        nj.respawnTimer -= dt;
+        if (nj.respawnTimer <= 0) {
+          nj.defeated = false;
+          nj.hp = nj.maxHp;
+          nj.x = nj.homeX;
+          nj.z = nj.homeZ;
+          nj.rig.root.visible = true;
+        }
+        continue;
+      }
+      if (nj.hitFlashTimer > 0) nj.hitFlashTimer = Math.max(0, nj.hitFlashTimer - dt);
+      const distPlayer = Math.hypot(this.px - nj.x, this.pz - nj.z);
+
+      if (this.cutscenePhase === 'done' && distPlayer < 26) {
+        const dx = this.px - nj.x;
+        const dz = this.pz - nj.z;
+        nj.yaw = Math.atan2(dx, dz);
+        if (distPlayer > 3.2) {
+          const runSpd = nj.isCommander ? 8.2 : 6.8;
+          const next = this.resolveBuildingCollision(
+            nj.x + Math.sin(nj.yaw) * runSpd * dt,
+            nj.z + Math.cos(nj.yaw) * runSpd * dt,
+            0.7
+          );
+          nj.x = next.x;
+          nj.z = next.z;
+          animateCharacterRig(nj.rig, 'NarutoRun', this.animTime + nj.patrolPhase, dt);
+        } else {
+          animateCharacterRig(nj.rig, 'MeleePunch1', this.animTime + nj.patrolPhase, dt);
+        }
+
+        nj.attackTimer -= dt;
+        if (nj.attackTimer <= 0 && distPlayer < 22) {
+          nj.attackTimer = nj.isCommander ? 1.85 : 2.6;
+          if (distPlayer <= 3.6) {
+            this.playerHp = Math.max(0, this.playerHp - (nj.isCommander ? 14 : 9));
+            this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
+            audioEngine.playHit();
+          } else {
+            // Throw dark ninja shuriken orb!
+            const fDirX = Math.sin(nj.yaw);
+            const fDirZ = Math.cos(nj.yaw);
+            const shuriken = new THREE.Mesh(
+              new THREE.OctahedronGeometry(0.32, 0),
+              new THREE.MeshBasicMaterial({ color: nj.isCommander ? '#F59E0B' : '#DC2626' })
+            );
+            shuriken.position.set(nj.x + fDirX * 1.1, 1.5, nj.z + fDirZ * 1.1);
+            this.scene.add(shuriken);
+            this.projectiles.push({
+              mesh: shuriken,
+              x: shuriken.position.x,
+              y: shuriken.position.y,
+              z: shuriken.position.z,
+              vx: fDirX * 22,
+              vy: 0,
+              vz: fDirZ * 22,
+              life: 1.5,
+              fromBoss: true,
+            });
+          }
+          if (this.playerHp <= 0) {
+            this.playerHp = this.playerMaxHp;
+            this.px = 0;
+            this.pz = 68;
+            this.callbacks.onEventToast?.('HP Habis! Kamu pulih di Grove Street!');
+          }
+        }
+      } else {
+        // Patrol circle near home post
+        const pAng = this.animTime * 0.7 + nj.patrolPhase;
+        const tx = nj.homeX + Math.cos(pAng) * 5.2;
+        const tz = nj.homeZ + Math.sin(pAng) * 5.2;
+        nj.yaw = Math.atan2(tx - nj.x, tz - nj.z);
+        nj.x += (tx - nj.x) * Math.min(1, dt * 2.4);
+        nj.z += (tz - nj.z) * Math.min(1, dt * 2.4);
+        animateCharacterRig(nj.rig, 'NarutoRun', this.animTime + nj.patrolPhase, dt);
+      }
+
+      nj.rig.root.position.set(nj.x, nj.hitFlashTimer > 0 ? 0.25 : 0, nj.z);
+      nj.rig.root.rotation.y = nj.yaw;
     }
 
     // 3. AI Traffic Driver Cars
@@ -1705,10 +2810,12 @@ export class OpenWorldCityEngine {
             this.heroPower += 6;
             if (this.trainingHits % 3 === 0) this.heroLevel += 1;
             audioEngine.playHit();
+            this.combatRedFlash = Math.max(this.combatRedFlash, 0.72);
+            this.spawnHitRing(dm.x, 1.5, dm.z, '#EF4444');
             this.callbacks.onCoinEarned(30, 25);
             if (this.missionStep === 1 && this.trainingHits >= 3) {
               this.missionStep = 2;
-              this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Ikuti panah ke ARCADE MAHJONG!');
+              this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
               audioEngine.playReward();
               this.updateMissionBeacon();
             }
@@ -1716,11 +2823,24 @@ export class OpenWorldCityEngine {
             break;
           }
         }
+        // Hit Ninja Enemies!
+        if (!remove) {
+          for (const nj of this.ninjaEnemies) {
+            if (!nj.defeated && Math.hypot(pr.x - nj.x, pr.z - nj.z) < 2.2) {
+              const dmg = this.isSpiderMode || this.isVenomMode ? this.heroPower * 1.9 : this.heroPower * 1.1;
+              this.damageNinja(nj, dmg);
+              remove = true;
+              break;
+            }
+          }
+        }
         // Hit Bos Master Naga Roblox!
         if (!remove && !this.bossDefeated && Math.hypot(pr.x - this.dragonX, pr.z - this.dragonZ) < 6.8) {
-          const dmg = this.isSpiderMode ? this.heroPower * 2 : this.heroPower;
+          const dmg = this.isSpiderMode || this.isVenomMode ? this.heroPower * 2 : this.heroPower;
           this.bossHp = Math.max(0, this.bossHp - dmg);
           audioEngine.playHit();
+          this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
+          this.spawnHitRing(pr.x, Math.max(2.2, pr.y), pr.z, '#F87171');
           remove = true;
           if (this.bossHp <= 0) {
             this.bossDefeated = true;
@@ -1728,16 +2848,18 @@ export class OpenWorldCityEngine {
             audioEngine.playLevelClear();
             this.callbacks.onCoinEarned(1000, 500);
             this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
-            if (this.missionStep === 3) {
-              this.missionStep = 4;
+            if (this.missionStep === 5) {
+              this.missionStep = 6;
               this.updateMissionBeacon();
             }
           }
         }
       } else {
-        // Dragon fireball hitting player
+        // Dragon fireball or Ninja shuriken hitting player
         if (Math.hypot(pr.x - this.px, pr.z - this.pz) < 2.2 && Math.abs(pr.y - (this.py + 1.2)) < 2.4) {
-          this.playerHp = Math.max(0, this.playerHp - 18);
+          this.playerHp = Math.max(0, this.playerHp - 14);
+          this.combatRedFlash = 1.0;
+          this.spawnHitRing(this.px, this.py + 1.3, this.pz, '#DC2626');
           audioEngine.playHit();
           remove = true;
           if (this.playerHp <= 0) {
@@ -1756,64 +2878,219 @@ export class OpenWorldCityEngine {
         this.projectiles.splice(i, 1);
       }
     }
+
+    // 7. Expanding 3D Crimson Combat Hit Rings & Asphalt Impact Debris
+    for (let i = this.hitRings.length - 1; i >= 0; i -= 1) {
+      const hr = this.hitRings[i];
+      hr.life -= dt;
+      const frac = 1 - Math.max(0, hr.life / hr.maxLife);
+      hr.mesh.scale.setScalar(1 + frac * 4.2);
+      (hr.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - frac) * 0.9;
+      if (hr.life <= 0) {
+        this.scene.remove(hr.mesh);
+        hr.mesh.geometry.dispose();
+        (hr.mesh.material as THREE.Material).dispose();
+        this.hitRings.splice(i, 1);
+      }
+    }
+
+    for (let i = this.debrisChunks.length - 1; i >= 0; i -= 1) {
+      const dc = this.debrisChunks[i];
+      dc.life -= dt;
+      dc.vy -= 22 * dt;
+      dc.mesh.position.x += dc.vx * dt;
+      dc.mesh.position.y = Math.max(0.08, dc.mesh.position.y + dc.vy * dt);
+      dc.mesh.position.z += dc.vz * dt;
+      dc.mesh.rotation.x += dc.rotX * dt;
+      dc.mesh.rotation.z += dc.rotZ * dt;
+      if (dc.life <= 0) {
+        this.scene.remove(dc.mesh);
+        this.debrisChunks.splice(i, 1);
+      }
+    }
+
+    for (let i = this.crackDecals.length - 1; i >= 0; i -= 1) {
+      const cd = this.crackDecals[i];
+      cd.life -= dt;
+      if (cd.life <= 0) {
+        this.scene.remove(cd.mesh);
+        this.crackDecals.splice(i, 1);
+      }
+    }
   }
 
   private stepSimulation(dt: number) {
     this.animTime += dt;
     if (this.webCooldown > 0) this.webCooldown -= dt;
     if (this.webShotAnimTimer > 0) this.webShotAnimTimer -= dt;
+    if (this.meleeCooldown > 0) this.meleeCooldown -= dt;
+    if (this.meleeAnimTimer > 0) this.meleeAnimTimer -= dt;
+    if (this.combatRedFlash > 0) this.combatRedFlash = Math.max(0, this.combatRedFlash - dt * 2.1);
+    if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
 
     this.stepLivingWorld(dt);
 
-    // ---- OPENING SPIDER-BITE ORIGIN CUTSCENE ----
+    // ---- OPENING STORE CUTSCENE: FICTOR GENG ARIE -> SPIDERME -> SKY DROP & ASPHALT CRACK! ----
     if (this.cutscenePhase !== 'done') {
       this.cutsceneTime += dt;
-      if (this.cutsceneTime < 2.5) {
-        this.cutscenePhase = 'intro';
-        animateCharacterRig(this.charRig, 'Idle', this.animTime, dt);
+      this.guideArrow.visible = false;
+      if (this.cutsceneTime < 2.8) {
+        this.cutscenePhase = 'walk_buy';
+        this.emitCutsceneVoice('walk_buy', 'Fictor Geng Arie jalan sore di depan Store, beli Burger sama Cola!');
+        const frac = this.cutsceneTime / 2.8;
+        this.px = frac * 5.6;
+        this.pz = 69 - frac * 5.4;
+        this.py = 0;
+        this.yaw = Math.atan2(5.6, -5.4);
+        this.cutsceneBurger.visible = false;
+        this.cutsceneCola.visible = false;
         this.spiderBug.visible = false;
-        this.camera.position.set(this.px + Math.sin(this.cutsceneTime * 0.7) * 5.2, 3.6, this.pz + 5.8);
-        this.camera.lookAt(this.px, 1.6, this.pz);
+        this.dizzyStars.visible = false;
+        this.vomitPuffs.forEach((p) => (p.visible = false));
+        animateCharacterRig(this.charRig, 'Run', this.animTime, dt);
+        this.camera.position.set(this.px - 2.6, 3.3, this.pz + 6.4);
+        this.camera.lookAt(this.px + 1.5, 1.4, this.pz - 1.2);
       } else if (this.cutsceneTime < 5.2) {
-        this.cutscenePhase = 'spider_drop';
-        this.emitCutsceneVoice('spider_drop', 'Awas! Laba-laba bercahaya turun dari langit dan menggigit!');
-        this.spiderBug.visible = true;
-        const dropFrac = Math.min(1, (this.cutsceneTime - 2.5) / 1.9);
-        const sy = 5.5 - dropFrac * 3.85;
-        this.spiderBug.position.set(this.px + 0.15, sy, this.pz + 0.2);
-        this.spiderBug.rotation.y = this.animTime * 4;
-        animateCharacterRig(this.charRig, 'Idle', this.animTime, dt);
-        this.camera.position.set(this.px + 3.2, 3.1, this.pz + 4.2);
-        this.camera.lookAt(this.px, 1.8, this.pz);
-      } else if (this.cutsceneTime < 8.6) {
-        this.cutscenePhase = 'bite_cough';
-        this.emitCutsceneVoice('bite_cough', 'Uhuk! Uhuk! Kok leherku panas banget ya... uhuk!');
+        this.cutscenePhase = 'eat_drink';
+        this.emitCutsceneVoice('eat_drink', 'Mmm, enak banget burgernya! Seger banget Colanya!');
+        this.px = 5.6;
+        this.pz = 63.6;
+        this.yaw = 0.28;
+        const fwdX = Math.sin(this.yaw);
+        const fwdZ = Math.cos(this.yaw);
+        const rightX = Math.cos(this.yaw);
+        const rightZ = -Math.sin(this.yaw);
+        const bob = Math.sin(this.animTime * 9) * 0.08;
+        this.cutsceneBurger.visible = true;
+        this.cutsceneBurger.position.set(
+          this.px + fwdX * 0.48 + rightX * 0.28,
+          1.42 + bob,
+          this.pz + fwdZ * 0.48 + rightZ * 0.28
+        );
+        this.cutsceneBurger.rotation.y = this.animTime * 1.4;
+        this.cutsceneCola.visible = true;
+        this.cutsceneCola.position.set(
+          this.px + fwdX * 0.46 - rightX * 0.28,
+          1.35 - bob,
+          this.pz + fwdZ * 0.46 - rightZ * 0.28
+        );
         this.spiderBug.visible = false;
+        animateCharacterRig(this.charRig, 'Eat', this.animTime, dt);
+        this.camera.position.set(this.px + 1.35, 2.2, this.pz + 3.4);
+        this.camera.lookAt(this.px, 1.42, this.pz);
+      } else if (this.cutsceneTime < 7.4) {
+        this.cutscenePhase = 'spider_burger';
+        this.emitCutsceneVoice('spider_burger', 'EH?! Ada laba-laba di dalam burger?! Gluk... ketelen!');
+        this.yaw = 0.28;
+        const fwdX = Math.sin(this.yaw);
+        const fwdZ = Math.cos(this.yaw);
+        const rightX = Math.cos(this.yaw);
+        const rightZ = -Math.sin(this.yaw);
+        const sub = Math.min(1, (this.cutsceneTime - 5.2) / 1.8);
+        const burgerX = this.px + fwdX * 0.48 + rightX * 0.26;
+        const burgerZ = this.pz + fwdZ * 0.48 + rightZ * 0.26;
+        this.cutsceneBurger.visible = sub < 0.85;
+        this.cutsceneBurger.position.set(burgerX, 1.42, burgerZ);
+        this.cutsceneCola.visible = true;
+        this.cutsceneCola.position.set(
+          this.px + fwdX * 0.46 - rightX * 0.28,
+          1.34,
+          this.pz + fwdZ * 0.46 - rightZ * 0.28
+        );
+        this.spiderBug.visible = sub < 0.92;
+        this.spiderBug.scale.setScalar(0.95);
+        const mouthX = this.px + fwdX * 0.18;
+        const mouthZ = this.pz + fwdZ * 0.18;
+        const hopY = 1.56 + Math.sin(sub * Math.PI) * 0.65;
+        this.spiderBug.position.set(
+          burgerX + (mouthX - burgerX) * sub,
+          hopY,
+          burgerZ + (mouthZ - burgerZ) * sub
+        );
+        this.spiderBug.rotation.y = this.animTime * 12;
         animateCharacterRig(this.charRig, 'Cough', this.animTime, dt);
-        this.camera.position.set(this.px + Math.sin(this.animTime * 10) * 0.08, 2.2, this.pz + 4.2);
-        this.camera.lookAt(this.px, 1.35, this.pz);
-      } else if (this.cutsceneTime < 11.8) {
-        this.cutscenePhase = 'transform';
+        this.camera.position.set(this.px + 0.85, 1.98, this.pz + 2.6);
+        this.camera.lookAt(this.px, 1.52, this.pz + 0.1);
+      } else if (this.cutsceneTime < 9.2) {
+        this.cutscenePhase = 'vomit_faint';
+        this.emitCutsceneVoice('vomit_a', 'Huek! Uhuk! Perutku bergejolak!');
+        this.cutsceneBurger.visible = false;
+        this.cutsceneCola.visible = false;
+        this.spiderBug.visible = false;
+        animateCharacterRig(this.charRig, 'Vomit', this.animTime, dt);
+        this.vomitPuffs.forEach((p, idx) => {
+          p.visible = true;
+          const phase = ((this.animTime * 3.2 + idx * 0.16) % 1);
+          p.position.set(
+            this.px + Math.sin(this.yaw) * (0.4 + phase * 1.6) + (idx - 3.5) * 0.06,
+            1.28 - phase * 0.95 + Math.sin(phase * Math.PI) * 0.18,
+            this.pz + Math.cos(this.yaw) * (0.4 + phase * 1.6)
+          );
+          p.scale.setScalar(0.5 + phase * 0.85);
+        });
+        this.combatRedFlash = Math.max(this.combatRedFlash, 0.25 + Math.sin(this.animTime * 8) * 0.1);
+        this.camera.position.set(this.px + 2.3, 1.85, this.pz + 2.8);
+        this.camera.lookAt(this.px, 1.15, this.pz);
+      } else if (this.cutsceneTime < 11.2) {
+        this.cutscenePhase = 'vomit_faint';
+        this.emitCutsceneVoice('faint_b', 'BRUK... pingsan! Kekuatan spider menyatu dengan Geng Arie!');
+        this.vomitPuffs.forEach((p) => (p.visible = false));
+        animateCharacterRig(this.charRig, 'Faint', this.animTime, dt);
+        this.dizzyStars.visible = true;
+        this.dizzyStars.position.set(this.px, 1.25, this.pz);
+        this.dizzyStars.rotation.y = this.animTime * 5.2;
+        this.camera.position.set(this.px + Math.sin(this.cutsceneTime * 1.2) * 3.6, 2.5, this.pz + 3.4);
+        this.camera.lookAt(this.px, 0.45, this.pz);
+      } else if (this.cutsceneTime < 13.5) {
+        this.cutscenePhase = 'wake_up';
+        this.dizzyStars.visible = false;
         if (!this.isSpiderMode) {
           this.applyCharacterSkin('spider', 'spider_default');
-          this.isSpiderMode = true;
+          this.combatRedFlash = Math.max(this.combatRedFlash, 0.6);
+          this.spawnHitRing(this.px, 1.3, this.pz, '#EF4444');
         }
-        this.emitCutsceneVoice('transform', 'Wah! Kekuatan laba-laba hadir di dalam diriku!');
+        this.emitCutsceneVoice('wake_up', 'WOOOW! Fictor langsung berubah jadi Spiderme Merah-Biru!');
         this.transformAura.visible = true;
-        this.transformAura.position.set(this.px, 1.3, this.pz);
+        this.transformAura.position.set(this.px, 1.35, this.pz);
         this.transformAura.rotation.y = this.animTime * 4;
-        const s = 0.8 + Math.sin(this.animTime * 10) * 0.25;
-        this.transformAura.scale.setScalar(s);
-        animateCharacterRig(this.charRig, 'Victory', this.animTime, dt);
-        this.camera.position.set(this.px + Math.sin(this.cutsceneTime * 1.4) * 5.2, 3.0, this.pz + 5.2);
-        this.camera.lookAt(this.px, 1.6, this.pz);
+        this.transformAura.scale.setScalar(0.8 + Math.sin(this.animTime * 9) * 0.22);
+        this.yaw = 0.35;
+        animateCharacterRig(this.charRig, 'WebShot', this.animTime, dt);
+        this.camera.position.set(this.px + Math.sin(this.cutsceneTime * 1.1) * 4.4, 2.75, this.pz + 4.4);
+        this.camera.lookAt(this.px, 1.45, this.pz);
+      } else if (this.cutsceneTime < 15.1) {
+        // ACT 6A: SPIDERME LAUNCHES HIGH & PLUMMETS TOWARD GROVE ASPHALT!
+        this.cutscenePhase = 'hero_drop';
+        this.transformAura.visible = false;
+        this.px = 0;
+        this.pz = 66;
+        const dropFrac = Math.min(1, (this.cutsceneTime - 13.5) / 1.6);
+        this.py = Math.max(0.05, 24 * (1 - dropFrac * dropFrac));
+        this.yaw = Math.PI;
+        this.emitCutsceneVoice('hero_drop', 'WUUUSH!! Spiderme melesat jatuh dari atas gedung!');
+        animateCharacterRig(this.charRig, 'HeroDrop', this.animTime, dt);
+        this.camera.position.set(this.px + 4.5, Math.max(2.6, this.py + 2.4), this.pz + 7.2);
+        this.camera.lookAt(this.px, this.py + 1.1, this.pz);
+      } else if (this.cutsceneTime < 17.5) {
+        // ACT 6B: BRAK! SUPERHERO LANDING SMASH CRACKING THE ASPHALT!
+        this.cutscenePhase = 'hero_slam';
+        this.px = 0;
+        this.py = 0;
+        this.pz = 66;
+        this.yaw = Math.PI;
+        this.emitCutsceneVoice('hero_slam', 'BRAK!! Hantaman Spiderme meretakkan aspal kota!');
+        animateCharacterRig(this.charRig, 'HeroSlam', this.animTime, dt);
+        const shakeX = (Math.random() - 0.5) * this.cameraShake * 0.9;
+        const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.9;
+        this.camera.position.set(this.px + 3.2 + shakeX, 2.2 + shakeY, this.pz + 5.2);
+        this.camera.lookAt(this.px, 0.9, this.pz);
       } else {
         this.skipCutscene();
       }
       this.playerRoot.position.set(this.px, this.py, this.pz);
       this.playerRoot.rotation.y = this.yaw;
       this.hudThrottle += dt;
-      if (this.hudThrottle >= 0.1) {
+      if (this.hudThrottle >= 0.08) {
         this.hudThrottle = 0;
         this.emitHud();
       }
@@ -1854,58 +3131,181 @@ export class OpenWorldCityEngine {
     let action: 'idle' | 'run' | 'jump' | 'dance' | 'drive' = 'idle';
 
     if (this.vehicle === 'foot') {
-      const mag = Math.hypot(moveX, moveZ);
-      if (mag > 0.12) {
-        this.danceTimer = 0;
-        const speedFoot = this.isSpiderMode ? 14.2 : 11.0;
-        const sin = Math.sin(this.cameraYawOffset);
-        const cos = Math.cos(this.cameraYawOffset);
-        const wx = (moveX * cos + moveZ * sin) / mag;
-        const wz = (-moveX * sin + moveZ * cos) / mag;
-        const next = this.resolveBuildingCollision(this.px + wx * speedFoot * dt, this.pz + wz * speedFoot * dt, 0.7);
-        this.px = next.x;
-        this.pz = next.z;
-        const targetYaw = Math.atan2(wx, wz);
-        let diff = targetYaw - this.yaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        this.yaw += diff * Math.min(1, dt * 12);
-        this.speed = speedFoot;
-        action = this.grounded ? 'run' : 'jump';
-        this.footstepTimer += dt;
-        if (this.grounded && this.footstepTimer >= 0.25) {
-          this.footstepTimer = 0;
-          audioEngine.playFootstep(this.px < -95 ? 'wood' : 'asphalt', 0.65);
+      if (this.isSkySwinging) {
+        // ---- MECHANIC 1: SKY WEB-SWING (Pendulum Arc across the sky!) ----
+        this.skySwingTimer += dt;
+        const swingFrac = Math.min(1, this.skySwingTimer / 1.5);
+        // Steering left/right gently curves swing heading
+        this.yaw -= moveX * 1.8 * dt;
+        const dirX = Math.sin(this.yaw);
+        const dirZ = Math.cos(this.yaw);
+        const swingHorizSpd = 24 + Math.sin(swingFrac * Math.PI) * 10;
+        const nextPos = this.resolveBuildingCollision(
+          this.px + dirX * swingHorizSpd * dt,
+          this.pz + dirZ * swingHorizSpd * dt,
+          0.7
+        );
+        this.px = nextPos.x;
+        this.pz = nextPos.z;
+        // Pendulum arc vertical speed: swoop down slightly mid-arc then lift cleanly!
+        const targetVy = -4 + swingFrac * 18;
+        this.vy += (targetVy - this.vy) * Math.min(1, dt * 8);
+        this.py = Math.max(1.2, this.py + this.vy * dt);
+        this.glideVx = dirX * swingHorizSpd;
+        this.glideVz = dirZ * swingHorizSpd;
+        this.speed = swingHorizSpd;
+        this.grounded = false;
+        action = 'jump';
+
+        // Stretch sky web line toward high sky anchor ahead
+        const startV = new THREE.Vector3(this.px, this.py + 1.5, this.pz);
+        const endV = new THREE.Vector3(this.skySwingAnchor.x, this.skySwingAnchor.y, this.skySwingAnchor.z);
+        const ropeLen = Math.max(0.5, startV.distanceTo(endV));
+        this.webRope.visible = true;
+        this.webRope.position.copy(startV).add(endV).multiplyScalar(0.5);
+        this.webRope.lookAt(endV);
+        this.webRope.scale.set(1, 1, ropeLen);
+
+        if (this.skySwingTimer >= 1.5) {
+          this.isSkySwinging = false;
+          this.webRope.visible = false;
+          this.vy = Math.max(this.vy, 7.5);
+        }
+      } else if (this.isLampZipping) {
+        // ---- MECHANIC 2: TALL LAMP GRAPPLE ZIP (Taut pull straight onto lamp top!) ----
+        this.lampZipTimer += dt;
+        const dx = this.lampAnchorTarget.x - this.px;
+        const dy = this.lampAnchorTarget.y - this.py;
+        const dz = this.lampAnchorTarget.z - this.pz;
+        const dist = Math.hypot(dx, dy, dz);
+        const zipSpeed = 34;
+        if (dist > 1.35) {
+          this.px += (dx / dist) * zipSpeed * dt;
+          this.py += (dy / dist) * zipSpeed * dt;
+          this.pz += (dz / dist) * zipSpeed * dt;
+          if (Math.hypot(dx, dz) > 0.2) this.yaw = Math.atan2(dx, dz);
+        }
+        this.speed = zipSpeed;
+        this.grounded = false;
+        action = 'jump';
+
+        if (dist <= 1.35 || this.lampZipTimer > 2.4) {
+          this.isLampZipping = false;
+          this.webRope.visible = false;
+          this.px = this.lampAnchorTarget.x;
+          this.py = this.lampAnchorTarget.y;
+          this.pz = this.lampAnchorTarget.z;
+          this.vy = 0;
+          this.grounded = true;
+          this.perchedLamp = { ...this.lampAnchorTarget };
+          this.checkPatrolMissionDone();
+          this.callbacks.onEventToast?.('Pose Spiderme di atas Lampu! Pencet Terbang untuk ayun!');
         }
       } else {
-        this.speed = 0;
-        action = this.danceTimer > 0 ? 'dance' : this.grounded ? 'idle' : 'jump';
-      }
+        this.webRope.visible = false;
+        const mag = Math.hypot(moveX, moveZ);
+        if (mag > 0.12) {
+          this.danceTimer = 0;
+          const speedFoot = this.isVenomMode ? 15.8 : this.isSpiderMode ? 14.8 : 12.2;
+          const sin = Math.sin(this.cameraYawOffset);
+          const cos = Math.cos(this.cameraYawOffset);
+          const wx = (moveX * cos + moveZ * sin) / mag;
+          const wz = (-moveX * sin + moveZ * cos) / mag;
+          const next = this.resolveBuildingCollision(this.px + wx * speedFoot * dt, this.pz + wz * speedFoot * dt, 0.7);
+          this.px = next.x;
+          this.pz = next.z;
+          this.glideVx = 0;
+          this.glideVz = 0;
+          const targetYaw = Math.atan2(wx, wz);
+          let diff = targetYaw - this.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.yaw += diff * Math.min(1, dt * 12);
+          this.speed = speedFoot;
+          action = this.grounded ? 'run' : 'jump';
+          this.footstepTimer += dt;
+          if (this.grounded && this.footstepTimer >= 0.22) {
+            this.footstepTimer = 0;
+            audioEngine.playFootstep(this.px < -95 ? 'wood' : 'asphalt', 0.65);
+          }
+        } else if (!this.grounded && (Math.abs(this.glideVx) > 0.5 || Math.abs(this.glideVz) > 0.5)) {
+          // Preserve smooth air momentum after releasing sky web-swing
+          const next = this.resolveBuildingCollision(this.px + this.glideVx * dt, this.pz + this.glideVz * dt, 0.7);
+          this.px = next.x;
+          this.pz = next.z;
+          this.glideVx *= Math.pow(0.45, dt);
+          this.glideVz *= Math.pow(0.45, dt);
+          this.speed = Math.hypot(this.glideVx, this.glideVz);
+          action = 'jump';
+        } else {
+          this.speed = 0;
+          action = this.danceTimer > 0 ? 'dance' : this.grounded ? 'idle' : 'jump';
+        }
 
-      const groundY = this.sampleRampHeight(this.px, this.pz);
-      this.vy -= 26 * dt;
-      this.py += this.vy * dt;
-      if (this.py <= groundY) {
-        this.py = groundY;
-        this.vy = 0;
-        this.grounded = true;
+        if (this.perchedLamp && Math.hypot(this.px - this.perchedLamp.x, this.pz - this.perchedLamp.z) > 1.55) {
+          this.perchedLamp = null;
+          this.grounded = false;
+        }
+
+        const groundY = this.perchedLamp ? this.perchedLamp.y : this.sampleSurfaceHeight(this.px, this.pz);
+        const impactVy = this.vy;
+        this.vy -= 26 * dt;
+        this.py += this.vy * dt;
+        if (this.py <= groundY) {
+          if (!this.grounded && impactVy < -17.5 && !this.perchedLamp && groundY >= -0.05) {
+            // Real-time high fall slams cracks into asphalt + sound effect!
+            this.spawnAsphaltCrackImpact(this.px, this.pz, 1.1);
+            audioEngine.playAsphaltSlam(Math.min(1.3, Math.abs(impactVy) / 22));
+            this.cameraShake = 0.55;
+          }
+          this.py = groundY;
+          this.vy = 0;
+          this.grounded = true;
+          this.glideVx = 0;
+          this.glideVz = 0;
+        }
       }
 
       if (this.danceTimer > 0) this.danceTimer -= dt;
-      animateCharacterRig(
-        this.charRig,
-        this.webShotAnimTimer > 0
-          ? 'WebShot'
-          : action === 'dance'
-            ? 'Dance'
-            : action === 'jump'
-              ? 'Jump'
-              : action === 'run'
-                ? 'Run'
-                : 'Idle',
-        this.animTime,
-        dt
-      );
+      const footClip =
+        this.meleeAnimTimer > 0
+          ? this.meleeComboStep === 0
+            ? 'MeleePunch1'
+            : this.meleeComboStep === 1
+              ? 'MeleePunch2'
+              : 'MeleeKick'
+          : this.webShotAnimTimer > 0
+            ? 'WebShot'
+            : this.isLampZipping
+              ? 'LampZip'
+              : this.isSkySwinging
+                ? 'WebSwing'
+                : this.perchedLamp !== null
+                  ? 'Perch'
+                  : action === 'jump'
+                    ? this.vy < -14 ? 'HeroDrop' : 'Jump'
+                    : action === 'dance'
+                      ? 'Dance'
+                      : action === 'run'
+                        ? this.isSpiderMode ? 'NarutoRun' : 'Run'
+                        : 'Idle';
+      animateCharacterRig(this.charRig, footClip, this.animTime, dt);
+
+      // Anchor 3D webRope directly from raised right hand during WebSwing & LampZip!
+      if (this.isSkySwinging || this.isLampZipping) {
+        this.playerRoot.position.set(this.px, this.py, this.pz);
+        this.playerRoot.rotation.set(0, this.yaw, 0);
+        this.playerRoot.updateMatrixWorld(true);
+        _v1.set(0, -0.52, 0);
+        this.charRig.rightArm.localToWorld(_v1);
+        const targetAnchor = this.isSkySwinging ? this.skySwingAnchor : this.lampAnchorTarget;
+        _v2.set(targetAnchor.x, targetAnchor.y, targetAnchor.z);
+        const ropeLen = Math.max(0.5, _v1.distanceTo(_v2));
+        this.webRope.visible = true;
+        this.webRope.position.copy(_v1).add(_v2).multiplyScalar(0.5);
+        this.webRope.lookAt(_v2);
+        this.webRope.scale.set(1, 1, ropeLen);
+      }
     } else if (this.vehicle === 'car' || this.vehicle === 'cross') {
       action = 'drive';
       const maxSpd = this.vehicle === 'car' ? 38 : 30;
@@ -1926,8 +3326,8 @@ export class OpenWorldCityEngine {
       this.px = resolved.x;
       this.pz = resolved.z;
 
-      const groundY = this.sampleRampHeight(this.px, this.pz);
-      if (groundY > 1.8 && Math.abs(this.speed) > 15 && this.grounded) {
+      const groundY = this.sampleSurfaceHeight(this.px, this.pz);
+      if (groundY > 2.1 && Math.abs(this.speed) > 15 && this.grounded) {
         this.vy = 11.5;
         this.grounded = false;
         audioEngine.playSpring();
@@ -1975,9 +3375,9 @@ export class OpenWorldCityEngine {
       this.pz += Math.cos(this.yaw) * this.speed * dt;
       if (this.speed > 14 || pitchCmd > 0) this.py += climbCmd * 16 * dt;
       else this.py -= 10 * dt;
-      this.px = Math.max(-210, Math.min(210, this.px));
-      this.pz = Math.max(-210, Math.min(210, this.pz));
-      this.py = Math.max(0, Math.min(130, this.py));
+      this.px = Math.max(-315, Math.min(315, this.px));
+      this.pz = Math.max(-315, Math.min(315, this.pz));
+      this.py = Math.max(0, Math.min(145, this.py));
       this.grounded = this.py <= 0.15;
 
       this.planeRig.propeller.rotation.z += dt * (10 + this.speed * 0.8);
@@ -2059,8 +3459,8 @@ export class OpenWorldCityEngine {
     const targetCamY = Math.max(1.8, this.py + camH);
 
     const damp = Math.min(1, dt * 8);
-    this.camera.position.x += (targetCamX - this.camera.position.x) * damp;
-    this.camera.position.y += (targetCamY - this.camera.position.y) * damp;
+    this.camera.position.x += (targetCamX - this.camera.position.x) * damp + (Math.random() - 0.5) * this.cameraShake * 0.45;
+    this.camera.position.y += (targetCamY - this.camera.position.y) * damp + (Math.random() - 0.5) * this.cameraShake * 0.45;
     this.camera.position.z += (targetCamZ - this.camera.position.z) * damp;
     this.camera.lookAt(this.px, this.py + 1.8, this.pz);
 
@@ -2092,8 +3492,22 @@ export class OpenWorldCityEngine {
   private emitHud() {
     const near = this.vehicle === 'foot' ? this.findNearbyVehicle() : null;
     const missionMeta = this.getMissionMeta();
+    const totalMins = Math.floor(this.gameTimeMinutes) % 1440;
+    const hh = Math.floor(totalMins / 60);
+    const mm = totalMins % 60;
+    const clockTimeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    const timePeriodLabel = hh >= 5 && hh < 11 ? 'Pagi' : hh >= 11 && hh < 15 ? 'Siang' : hh >= 15 && hh < 19 ? 'Sore' : 'Malam';
+
+    const radarEnemies: Array<{ x: number; z: number; isBoss?: boolean }> = this.ninjaEnemies
+      .filter((n) => !n.defeated)
+      .map((n) => ({ x: n.x, z: n.z, isBoss: n.isCommander }));
+    if (!this.bossDefeated) {
+      radarEnemies.push({ x: this.dragonX, z: this.dragonZ, isBoss: true });
+    }
+
     this.callbacks.onHudUpdate({
       vehicle: this.vehicle,
+      activeCharId: this.activeCharId,
       districtName: this.getDistrictName(this.px, this.pz),
       speedKmh: Math.round(Math.abs(this.speed) * 3.1),
       altitudeM: Math.max(0, Math.round(this.py)),
@@ -2106,7 +3520,15 @@ export class OpenWorldCityEngine {
       playerYaw: this.yaw,
       onlineCount: this.peers.size + 1,
       fps: Math.round(this.fpsSamples),
+      clockTimeStr,
+      timePeriodLabel,
       isSpiderMode: this.isSpiderMode,
+      isVenomMode: this.isVenomMode,
+      isSkySwinging: this.isSkySwinging,
+      isLampZipping: this.isLampZipping,
+      isPerchedOnLamp: this.perchedLamp !== null,
+      hasNearLamp: this.findNearestLamp(72) !== null,
+      combatRedFlash: Number(this.combatRedFlash.toFixed(3)),
       playerHp: this.playerHp,
       playerMaxHp: this.playerMaxHp,
       heroLevel: this.heroLevel,
@@ -2117,6 +3539,9 @@ export class OpenWorldCityEngine {
       missionTitle: missionMeta.title,
       missionHint: missionMeta.hint,
       trainingHits: this.trainingHits,
+      ninjasDefeated: this.ninjasDefeated,
+      ninjasTarget: this.ninjasTarget,
+      commanderDefeated: this.commanderDefeated,
       bossHp: this.bossHp,
       bossMaxHp: this.bossMaxHp,
       bossDefeated: this.bossDefeated,
@@ -2128,6 +3553,8 @@ export class OpenWorldCityEngine {
         name: p.state.name,
         vehicle: p.state.vehicle,
       })),
+      radarEnemies,
+      radarAllies: this.heroAllies.map((a) => ({ x: a.x, z: a.z, label: a.label })),
       radarMission: missionMeta.target,
     });
   }

@@ -7,7 +7,7 @@ class RunnerDashAudioEngine {
   private sfxVolume = 0.8;
   private musicMuted = false;
   private sfxMuted = false;
-  private activeTrack: 'none' | 'menu' | 'gameplay' | 'parkour' = 'none';
+  private activeTrack: 'none' | 'menu' | 'gameplay' | 'parkour' | 'spiderme' = 'none';
   private loopTimer: number | null = null;
   private step = 0;
   private footParity = 0;
@@ -139,20 +139,53 @@ class RunnerDashAudioEngine {
     src.start(now, Math.random() * 0.15, durationSec + 0.02);
   }
 
-  public startMusic(track: 'menu' | 'gameplay' | 'parkour') {
+  public startMusic(track: 'menu' | 'gameplay' | 'parkour' | 'spiderme') {
     if (this.activeTrack === track && this.loopTimer !== null) return;
     this.stopMusic();
     this.activeTrack = track;
     this.step = 0;
 
-    // Warm acoustic/ambient chords — zero harsh sawtooth/square robot synths
+    // Warm acoustic/ambient chords + Heroic Spiderme Cinematic Motif!
     const menuNotes = [220, 261.63, 329.63, 392, 329.63, 293.66, 261.63, 246.94];
     const gameNotes = [196, 246.94, 293.66, 392, 329.63, 293.66, 246.94, 220];
     const parkourNotes = [261.63, 329.63, 392, 493.88, 392, 329.63, 293.66, 349.23];
+    // Original Heroic Spiderme Motif (D minor -> Bb -> C -> A cinematic progression!)
+    const spiderLead = [
+      293.66, 0, 349.23, 440, 587.33, 0, 523.25, 440,
+      349.23, 0, 392, 466.16, 440, 392, 349.23, 329.63,
+      293.66, 440, 587.33, 659.25, 698.46, 0, 659.25, 587.33,
+      523.25, 466.16, 440, 392, 349.23, 329.63, 293.66, 0,
+    ];
+    const spiderBass = [146.83, 146.83, 116.54, 116.54, 130.81, 130.81, 110.0, 130.81];
 
-    const intervalMs = track === 'menu' ? 420 : track === 'parkour' ? 380 : 280;
+    const intervalMs = track === 'spiderme' ? 215 : track === 'menu' ? 420 : track === 'parkour' ? 380 : 280;
     this.loopTimer = window.setInterval(() => {
       if (this.musicMuted || this.musicVolume <= 0.01) return;
+
+      if (track === 'spiderme') {
+        const vol = this.musicVolume * 0.075;
+        const idx = this.step % spiderLead.length;
+        const leadNote = spiderLead[idx];
+        const bassNote = spiderBass[Math.floor(idx / 4) % spiderBass.length];
+
+        if (leadNote > 0) {
+          this.playTone(leadNote, 0.24, 'triangle', vol);
+          this.playTone(leadNote * 0.5, 0.26, 'sine', vol * 0.55);
+        }
+        // Heroic pulsing bass ostinato on every step
+        this.playTone(bassNote, 0.16, 'sine', vol * (idx % 2 === 0 ? 0.95 : 0.45), bassNote * 0.96);
+        // Cinematic percussion groove (kick on 0, 2; crisp hi-hat/snare pulse on 1, 3)
+        if (idx % 4 === 0) {
+          this.playTone(96, 0.12, 'sine', vol * 1.1, 42);
+        } else if (idx % 4 === 2) {
+          this.playNoiseBurst(1850, 'bandpass', 1.4, 0.07, vol * 0.72, 900);
+        } else {
+          this.playNoiseBurst(4200, 'highpass', 1.2, 0.028, vol * 0.24);
+        }
+        this.step += 1;
+        return;
+      }
+
       const vol = this.musicVolume * (track === 'menu' ? 0.06 : 0.055);
       const scale = track === 'menu' ? menuNotes : track === 'parkour' ? parkourNotes : gameNotes;
       const note = scale[this.step % scale.length];
@@ -640,6 +673,59 @@ class RunnerDashAudioEngine {
     } catch {
       // ignore
     }
+  }
+
+  public playVomitGag() {
+    const v = this.sfxGain * 0.95;
+    if (v <= 0.002) return;
+    // Comic "huek!" gag & bubble burst
+    this.playTone(170, 0.22, 'triangle', v * 0.7, 78, 0);
+    this.playNoiseBurst(540, 'bandpass', 1.6, 0.2, v * 1.15, 220, 0.02);
+    this.playTone(150, 0.26, 'triangle', v * 0.75, 68, 0.28);
+    this.playNoiseBurst(620, 'bandpass', 1.4, 0.24, v * 1.1, 190, 0.3);
+  }
+
+  public playWebSwing() {
+    const v = this.sfxGain * 0.9;
+    if (v <= 0.002) return;
+    // Crisp thwip + soaring wind whoosh!
+    this.playNoiseBurst(2400, 'bandpass', 2.0, 0.14, v * 1.1, 900, 0);
+    this.playNoiseBurst(380, 'bandpass', 0.85, 0.55, v * 0.9, 1380, 0.08);
+    this.playTone(340, 0.28, 'sine', v * 0.35, 680, 0.04);
+  }
+
+  public playFaintThud() {
+    const v = this.sfxGain * 1.1;
+    if (v <= 0.002) return;
+    this.playTone(115, 0.24, 'sine', v * 1.0, 36, 0);
+    this.playNoiseBurst(420, 'lowpass', 1.0, 0.2, v * 1.0, 120, 0);
+    this.playTone(440, 0.22, 'sine', v * 0.28, 310, 0.18);
+  }
+
+  public playPunchWhoosh(comboStep = 0) {
+    const v = this.sfxGain * 0.95;
+    if (v <= 0.002) return;
+    const pitch = comboStep === 2 ? 1.25 : comboStep === 1 ? 1.1 : 1.0;
+    this.playNoiseBurst(920 * pitch, 'bandpass', 1.2, 0.11, v * 1.1, 340, 0);
+    this.playTone(150 * pitch, 0.09, 'triangle', v * 0.65, 68, 0);
+  }
+
+  public playCutsceneSwoosh() {
+    const v = this.sfxGain * 1.05;
+    if (v <= 0.002) return;
+    this.playNoiseBurst(420, 'bandpass', 0.8, 0.72, v * 1.0, 2100, 0);
+    this.playTone(320, 0.6, 'sine', v * 0.4, 90, 0.05);
+  }
+
+  public playAsphaltSlam(intensity = 1) {
+    const v = this.sfxGain * Math.min(1.65, 1.3 * intensity);
+    if (v <= 0.002) return;
+    // Deep seismic bass impact + concrete fracture snap + gravel scatter
+    this.playTone(105, 0.42, 'sine', v * 1.25, 26, 0);
+    this.playTone(68, 0.36, 'triangle', v * 0.95, 24, 0.01);
+    this.playNoiseBurst(540, 'lowpass', 0.85, 0.34, v * 1.45, 120, 0);
+    this.playNoiseBurst(2350, 'bandpass', 1.9, 0.14, v * 1.15, 640, 0.015);
+    this.playNoiseBurst(1600, 'bandpass', 1.3, 0.22, v * 0.85, 380, 0.09);
   }
 }
 

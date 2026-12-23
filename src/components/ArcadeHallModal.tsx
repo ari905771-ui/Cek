@@ -171,7 +171,7 @@ export function ArcadeHallModal({ save, onUpdateSave, onArcadePlayed, onClose }:
   };
 
   return (
-    <div className="absolute inset-0 z-40 overflow-y-auto bg-slate-950/88 p-2 backdrop-blur-sm sm:p-4">
+    <div className="absolute inset-0 z-40 overflow-y-auto bg-slate-950/94 p-2 sm:p-4">
       <div className="mx-auto flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-emerald-400/50 bg-[#071815] shadow-2xl">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-emerald-400/20 bg-emerald-950/90 px-3 py-2">

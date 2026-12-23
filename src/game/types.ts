@@ -1,6 +1,30 @@
-export type CharacterId = 'runner' | 'ninja' | 'robot' | 'fictor' | 'anime' | 'roblox' | 'spider';
+export type CharacterId = 'runner' | 'ninja' | 'robot' | 'fictor' | 'anime' | 'roblox' | 'spider' | 'venom' | 'dokter';
 
-export type AnimationClipName = 'Idle' | 'Run' | 'Jump' | 'Roll' | 'Fall' | 'Death' | 'Victory' | 'Ride' | 'Dance' | 'Cough' | 'WebShot';
+export type AnimationClipName =
+  | 'Idle'
+  | 'Run'
+  | 'NarutoRun'
+  | 'Jump'
+  | 'Roll'
+  | 'Fall'
+  | 'Death'
+  | 'Victory'
+  | 'Ride'
+  | 'Dance'
+  | 'Cough'
+  | 'WebShot'
+  | 'Vomit'
+  | 'Faint'
+  | 'Eat'
+  | 'Perch'
+  | 'WebSwing'
+  | 'LampZip'
+  | 'HeroDrop'
+  | 'HeroSlam'
+  | 'MeleePunch1'
+  | 'MeleePunch2'
+  | 'MeleeKick'
+  | 'NinjaPanic';
 
 export interface CharacterStats {
   speed: number; // 1..100
