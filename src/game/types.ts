@@ -21,6 +21,7 @@ export type AnimationClipName =
   | 'LampZip'
   | 'HeroDrop'
   | 'HeroSlam'
+  | 'SkillCast'
   | 'MeleePunch1'
   | 'MeleePunch2'
   | 'MeleeKick'

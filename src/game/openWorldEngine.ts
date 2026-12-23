@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { audioEngine } from './audio';
+import { HERO_SKILLS } from './characters';
 import {
   animateCharacterRig,
   animatePedestrianRig,
@@ -21,6 +22,10 @@ import {
   buildRobloxDragonBossMesh,
   buildRobloxSawahPatchMesh,
   buildRobloxTreeMesh,
+  buildSkillLightningMesh,
+  buildSkillMandalaMesh,
+  buildSkillShieldDiscMesh,
+  buildSkillSpikesMesh,
   buildSpiderBugMesh,
   buildSportsCarMesh,
   buildStreetLampMesh,
@@ -77,6 +82,11 @@ export interface OpenWorldHudSnapshot {
   playerMaxHp: number;
   heroLevel: number;
   heroPower: number;
+  activeSkillName: string;
+  activeSkillShortLabel: string;
+  activeSkillColor: string;
+  skillCooldown: number;
+  skillMaxCooldown: number;
   cutscenePhase: CutscenePhase;
   cutsceneCaption: string;
   missionStep: number;
@@ -169,6 +179,7 @@ interface NinjaEnemy {
 
 interface HeroAlly {
   rig: CharacterRig;
+  charId: CharacterId;
   label: string;
   x: number;
   z: number;
@@ -177,7 +188,25 @@ interface HeroAlly {
   yaw: number;
   attackTimer: number;
   punchAnimTimer: number;
+  skillTimer: number;
   phase: number;
+}
+
+interface SkillEffect {
+  kind: 'dome' | 'beam' | 'boomerang' | 'lightning' | 'spikes' | 'mandala' | 'slash' | 'web_burst';
+  mesh: THREE.Object3D;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  life: number;
+  maxLife: number;
+  speed?: number;
+  hitSet?: Set<unknown>;
+  ownerPos?: () => { x: number; y: number; z: number };
+  isPlayer: boolean;
+  dmg: number;
 }
 
 interface AsphaltCrackDecal {
@@ -503,6 +532,7 @@ export class OpenWorldCityEngine {
   private heroAllies: HeroAlly[] = [];
   private crackDecals: AsphaltCrackDecal[] = [];
   private debrisChunks: DebrisChunk[] = [];
+  private skillEffects: SkillEffect[] = [];
   private trafficCars: TrafficCar[] = [];
   private dummies: TrainingDummy[] = [];
   private projectiles: Projectile[] = [];
@@ -539,6 +569,11 @@ export class OpenWorldCityEngine {
   private meleeCooldown = 0;
   private meleeAnimTimer = 0;
   private meleeComboStep: 0 | 1 | 2 = 0;
+  private skillCooldown = 0;
+  private skillMaxCooldown = 4.5;
+  private skillAnimTimer = 0;
+  private skillAnimClip: 'SkillCast' | 'HeroSlam' = 'SkillCast';
+  private heroSpeedBuffTimer = 0;
   private playerHp = 100;
   private playerMaxHp = 100;
   private heroLevel = 1;
@@ -954,6 +989,8 @@ export class OpenWorldCityEngine {
     this.activeSkinId = skinId;
     this.isSpiderMode = characterId === 'spider';
     this.isVenomMode = characterId === 'venom';
+    this.skillMaxCooldown = HERO_SKILLS[characterId].cooldownSec;
+    this.skillCooldown = 0;
     const parent = this.charRig.root.parent || this.playerRoot;
     parent.remove(this.charRig.root);
     this.charRig = buildCharacterRig(characterId, skinId);
@@ -1326,6 +1363,474 @@ export class OpenWorldCityEngine {
       life: 1.4,
       fromBoss: false,
     });
+  }
+
+  private applySkillAoE(
+    cx: number,
+    cz: number,
+    radius: number,
+    dmg: number,
+    isPlayer: boolean,
+    knockMode: 'pull' | 'push' | 'none' = 'none'
+  ) {
+    for (const nj of this.ninjaEnemies) {
+      if (nj.defeated) continue;
+      const dx = nj.x - cx;
+      const dz = nj.z - cz;
+      const d = Math.hypot(dx, dz);
+      if (d <= radius) {
+        this.damageNinja(nj, dmg);
+        if (knockMode !== 'none' && d > 0.25) {
+          const factor = knockMode === 'pull' ? -Math.min(3.5, d * 0.45) : 4.2;
+          const next = this.resolveBuildingCollision(nj.x + (dx / d) * factor, nj.z + (dz / d) * factor, 0.7);
+          nj.x = next.x;
+          nj.z = next.z;
+        }
+      }
+    }
+    if (isPlayer) {
+      for (const dm of this.dummies) {
+        if (Math.hypot(dm.x - cx, dm.z - cz) <= radius) {
+          dm.wobble = 1;
+          this.trainingHits += 1;
+          this.heroPower += 8;
+          if (this.trainingHits % 3 === 0) this.heroLevel += 1;
+          this.spawnHitRing(dm.x, 1.5, dm.z, '#FACC15');
+          this.callbacks.onCoinEarned(35, 30);
+          if (this.missionStep === 1 && this.trainingHits >= 3) {
+            this.missionStep = 2;
+            this.callbacks.onEventToast?.('Latihan Selesai (+Power)! Kalahkan 5 Ninja Kota!');
+            audioEngine.playReward();
+            this.updateMissionBeacon();
+          }
+        }
+      }
+      if (!this.bossDefeated && Math.hypot(this.dragonX - cx, this.dragonZ - cz) <= radius + 4.5) {
+        this.bossHp = Math.max(0, this.bossHp - dmg);
+        this.spawnHitRing(this.dragonX, 2.2, this.dragonZ, '#F87171');
+        if (this.bossHp <= 0) {
+          this.bossDefeated = true;
+          this.dragonRig.group.visible = false;
+          audioEngine.playLevelClear();
+          this.callbacks.onCoinEarned(1000, 500);
+          this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
+          if (this.missionStep === 5) {
+            this.missionStep = 6;
+            this.updateMissionBeacon();
+          }
+        }
+      }
+    }
+  }
+
+  private damageBossBySkill(dmg: number, hitX: number, hitY: number, hitZ: number) {
+    if (this.bossDefeated) return;
+    this.bossHp = Math.max(0, this.bossHp - dmg);
+    audioEngine.playHit();
+    this.combatRedFlash = Math.max(this.combatRedFlash, 0.85);
+    this.spawnHitRing(hitX, hitY, hitZ, '#FACC15');
+    if (this.bossHp <= 0) {
+      this.bossDefeated = true;
+      this.dragonRig.group.visible = false;
+      audioEngine.playLevelClear();
+      this.callbacks.onCoinEarned(1000, 500);
+      this.callbacks.onEventToast?.('VICTORY! Master Naga Kalah! +1.000 Koin & +500 XP!');
+      if (this.missionStep === 5) {
+        this.missionStep = 6;
+        this.updateMissionBeacon();
+      }
+    }
+  }
+
+  public triggerHeroSkill() {
+    if (this.cutscenePhase !== 'done' || this.skillCooldown > 0) return;
+    if (this.vehicle !== 'foot') {
+      this.setVehicle('foot');
+    }
+    audioEngine.unlock();
+    const skillMeta = HERO_SKILLS[this.activeCharId];
+    this.skillMaxCooldown = skillMeta.cooldownSec;
+    this.skillCooldown = skillMeta.cooldownSec;
+    this.skillAnimTimer = 0.48;
+    this.skillAnimClip = this.activeCharId === 'runner' ? 'HeroSlam' : 'SkillCast';
+    this.danceTimer = 0;
+
+    // Auto-face nearest enemy/boss/dummy within 16m
+    let bestTarget: { x: number; z: number; dist: number } | null = null;
+    for (const nj of this.ninjaEnemies) {
+      if (nj.defeated) continue;
+      const d = Math.hypot(nj.x - this.px, nj.z - this.pz);
+      if (d < 16 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: nj.x, z: nj.z, dist: d };
+    }
+    if (!this.bossDefeated) {
+      const d = Math.hypot(this.dragonX - this.px, this.dragonZ - this.pz);
+      if (d < 18 && (!bestTarget || d < bestTarget.dist)) bestTarget = { x: this.dragonX, z: this.dragonZ, dist: d };
+    }
+    if (bestTarget && bestTarget.dist > 0.3) {
+      this.yaw = Math.atan2(bestTarget.x - this.px, bestTarget.z - this.pz);
+    }
+
+    audioEngine.playHeroSkill(this.activeCharId);
+    this.combatRedFlash = Math.max(this.combatRedFlash, 0.55);
+    this.panicPedestriansNear(this.px, this.pz, 24);
+    this.callbacks.onEventToast?.(`SKILL: ${skillMeta.name}!`);
+
+    this.castHeroSkillForActor(
+      this.activeCharId,
+      () => ({ x: this.px, y: this.py, z: this.pz }),
+      this.yaw,
+      this.heroPower * 2.35,
+      true
+    );
+    this.emitHud();
+  }
+
+  private castHeroSkillForActor(
+    charId: CharacterId,
+    getOrigin: () => { x: number; y: number; z: number },
+    yaw: number,
+    dmg: number,
+    isPlayer: boolean
+  ) {
+    const origin = getOrigin();
+    const dirX = Math.sin(yaw);
+    const dirZ = Math.cos(yaw);
+
+    switch (charId) {
+      case 'spider': {
+        const domeGroup = new THREE.Group();
+        const webSphere = new THREE.Mesh(
+          new THREE.SphereGeometry(2.1, 14, 10),
+          new THREE.MeshBasicMaterial({ color: '#38BDF8', wireframe: true, transparent: true, opacity: 0.9 })
+        );
+        const coreRing = new THREE.Mesh(
+          new THREE.TorusGeometry(2.2, 0.14, 8, 24),
+          new THREE.MeshBasicMaterial({ color: '#EF4444', transparent: true, opacity: 0.92 })
+        );
+        coreRing.rotation.x = Math.PI / 2;
+        domeGroup.add(webSphere, coreRing);
+        domeGroup.position.set(origin.x, origin.y + 1.1, origin.z);
+        this.scene.add(domeGroup);
+        this.skillEffects.push({
+          kind: 'web_burst',
+          mesh: domeGroup,
+          x: origin.x,
+          y: origin.y + 1.1,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.65,
+          maxLife: 0.65,
+          isPlayer,
+          dmg,
+        });
+        for (let s = 0; s < 8; s += 1) {
+          const ang = (s / 8) * Math.PI * 2;
+          const orb = new THREE.Mesh(
+            new THREE.SphereGeometry(0.28, 8, 8),
+            new THREE.MeshBasicMaterial({ color: s % 2 === 0 ? '#E0F2FE' : '#EF4444' })
+          );
+          orb.position.set(origin.x, origin.y + 1.35, origin.z);
+          this.scene.add(orb);
+          this.projectiles.push({
+            mesh: orb,
+            x: origin.x,
+            y: origin.y + 1.35,
+            z: origin.z,
+            vx: Math.sin(ang) * 32,
+            vy: 0,
+            vz: Math.cos(ang) * 32,
+            life: 0.5,
+            fromBoss: false,
+          });
+        }
+        if (isPlayer) this.heroSpeedBuffTimer = 3.5;
+        this.applySkillAoE(origin.x, origin.z, 12.5, dmg, isPlayer, 'pull');
+        break;
+      }
+      case 'fictor': {
+        if (isPlayer) {
+          const dashTarget = this.resolveBuildingCollision(origin.x + dirX * 8.5, origin.z + dirZ * 8.5, 0.7);
+          for (let step = 0; step < 3; step += 1) {
+            const frac = (step + 1) / 3;
+            this.spawnHitRing(
+              origin.x + (dashTarget.x - origin.x) * frac,
+              origin.y + 1.1,
+              origin.z + (dashTarget.z - origin.z) * frac,
+              step % 2 === 0 ? '#FACC15' : '#EF4444'
+            );
+          }
+          this.px = dashTarget.x;
+          this.pz = dashTarget.z;
+          this.heroSpeedBuffTimer = 4.2;
+          this.cameraShake = Math.max(this.cameraShake, 0.42);
+        }
+        const waveDome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.7, 14, 10),
+          new THREE.MeshBasicMaterial({ color: '#FACC15', transparent: true, opacity: 0.55 })
+        );
+        waveDome.position.set(origin.x + dirX * 4, origin.y + 1.0, origin.z + dirZ * 4);
+        this.scene.add(waveDome);
+        this.skillEffects.push({
+          kind: 'dome',
+          mesh: waveDome,
+          x: waveDome.position.x,
+          y: waveDome.position.y,
+          z: waveDome.position.z,
+          dirX,
+          dirZ,
+          life: 0.5,
+          maxLife: 0.5,
+          isPlayer,
+          dmg,
+        });
+        this.applySkillAoE(origin.x + dirX * 4.5, origin.z + dirZ * 4.5, 10.5, dmg, isPlayer, 'push');
+        break;
+      }
+      case 'roblox': {
+        const shieldDisc = buildSkillShieldDiscMesh();
+        shieldDisc.position.set(origin.x + dirX * 1.4, origin.y + 1.35, origin.z + dirZ * 1.4);
+        this.scene.add(shieldDisc);
+        this.skillEffects.push({
+          kind: 'boomerang',
+          mesh: shieldDisc,
+          x: shieldDisc.position.x,
+          y: shieldDisc.position.y,
+          z: shieldDisc.position.z,
+          dirX,
+          dirZ,
+          life: 1.05,
+          maxLife: 1.05,
+          speed: 34,
+          hitSet: new Set(),
+          ownerPos: getOrigin,
+          isPlayer,
+          dmg,
+        });
+        break;
+      }
+      case 'runner': {
+        if (origin.y <= this.sampleSurfaceHeight(origin.x, origin.z) + 1.2) {
+          this.spawnAsphaltCrackImpact(origin.x, origin.z, 1.55);
+        }
+        const gammaDome = new THREE.Mesh(
+          new THREE.SphereGeometry(2.0, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+          new THREE.MeshBasicMaterial({ color: '#22C55E', transparent: true, opacity: 0.62, side: THREE.DoubleSide })
+        );
+        gammaDome.position.set(origin.x, origin.y + 0.05, origin.z);
+        this.scene.add(gammaDome);
+        this.skillEffects.push({
+          kind: 'dome',
+          mesh: gammaDome,
+          x: origin.x,
+          y: origin.y + 0.05,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.65,
+          maxLife: 0.65,
+          isPlayer,
+          dmg,
+        });
+        this.spawnHitRing(origin.x, origin.y + 0.5, origin.z, '#4ADE80');
+        if (isPlayer) this.cameraShake = Math.max(this.cameraShake, 0.85);
+        this.applySkillAoE(origin.x, origin.z, 15.0, dmg * 1.15, isPlayer, 'push');
+        break;
+      }
+      case 'robot': {
+        const beamGroup = new THREE.Group();
+        const beamLen = 24;
+        const outerBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.46, 0.65, beamLen, 12),
+          new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.72 })
+        );
+        outerBeam.rotation.x = Math.PI / 2;
+        outerBeam.position.z = beamLen * 0.5;
+        const innerBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.24, beamLen, 10),
+          new THREE.MeshBasicMaterial({ color: '#F8FAFC' })
+        );
+        innerBeam.rotation.x = Math.PI / 2;
+        innerBeam.position.z = beamLen * 0.5;
+        beamGroup.add(outerBeam, innerBeam);
+        beamGroup.position.set(origin.x + dirX * 0.8, origin.y + 1.38, origin.z + dirZ * 0.8);
+        beamGroup.rotation.y = yaw;
+        this.scene.add(beamGroup);
+        this.skillEffects.push({
+          kind: 'beam',
+          mesh: beamGroup,
+          x: beamGroup.position.x,
+          y: beamGroup.position.y,
+          z: beamGroup.position.z,
+          dirX,
+          dirZ,
+          life: 0.52,
+          maxLife: 0.52,
+          isPlayer,
+          dmg,
+        });
+        if (isPlayer) this.cameraShake = Math.max(this.cameraShake, 0.45);
+        for (let step = 2; step <= beamLen; step += 3.5) {
+          this.applySkillAoE(origin.x + dirX * step, origin.z + dirZ * step, 3.4, dmg * 0.8, isPlayer, 'push');
+        }
+        this.spawnHitRing(origin.x + dirX * 1.4, origin.y + 1.38, origin.z + dirZ * 1.4, '#38BDF8');
+        break;
+      }
+      case 'venom': {
+        const spikes = buildSkillSpikesMesh('#09090B', '#A855F7');
+        spikes.position.set(origin.x, origin.y, origin.z);
+        spikes.scale.set(1, 0.15, 1);
+        this.scene.add(spikes);
+        this.skillEffects.push({
+          kind: 'spikes',
+          mesh: spikes,
+          x: origin.x,
+          y: origin.y,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.9,
+          maxLife: 0.9,
+          isPlayer,
+          dmg,
+        });
+        this.spawnHitRing(origin.x, origin.y + 0.6, origin.z, '#A855F7');
+        if (isPlayer) {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 22);
+        }
+        this.applySkillAoE(origin.x, origin.z, 11.5, dmg, isPlayer, 'push');
+        break;
+      }
+      case 'anime': {
+        const strikes: Array<{ x: number; z: number }> = [];
+        for (const nj of this.ninjaEnemies) {
+          if (!nj.defeated && Math.hypot(nj.x - origin.x, nj.z - origin.z) < 20 && strikes.length < 3) {
+            strikes.push({ x: nj.x, z: nj.z });
+          }
+        }
+        if (strikes.length === 0) {
+          strikes.push({ x: origin.x + dirX * 7.5, z: origin.z + dirZ * 7.5 });
+        }
+        strikes.forEach((st) => {
+          const bolt = buildSkillLightningMesh();
+          bolt.position.set(st.x, this.sampleSurfaceHeight(st.x, st.z), st.z);
+          this.scene.add(bolt);
+          this.skillEffects.push({
+            kind: 'lightning',
+            mesh: bolt,
+            x: st.x,
+            y: bolt.position.y,
+            z: st.z,
+            dirX,
+            dirZ,
+            life: 0.55,
+            maxLife: 0.55,
+            isPlayer,
+            dmg,
+          });
+          this.spawnHitRing(st.x, bolt.position.y + 0.4, st.z, '#60A5FA');
+          this.applySkillAoE(st.x, st.z, 6.2, dmg * 0.95, isPlayer, 'push');
+        });
+        if (isPlayer) this.cameraShake = Math.max(this.cameraShake, 0.65);
+        break;
+      }
+      case 'ninja': {
+        const slashGroup = new THREE.Group();
+        const clawMat = new THREE.MeshBasicMaterial({ color: '#C084FC', side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+        const arc1 = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.14, 8, 20, Math.PI * 0.85), clawMat);
+        arc1.rotation.set(Math.PI / 2, 0.35, -Math.PI * 0.42);
+        const arc2 = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.12, 8, 20, Math.PI * 0.85), clawMat);
+        arc2.rotation.set(Math.PI / 2, -0.35, -Math.PI * 0.42);
+        slashGroup.add(arc1, arc2);
+        slashGroup.position.set(origin.x + dirX * 1.6, origin.y + 1.3, origin.z + dirZ * 1.6);
+        slashGroup.rotation.y = yaw;
+        this.scene.add(slashGroup);
+        this.skillEffects.push({
+          kind: 'slash',
+          mesh: slashGroup,
+          x: slashGroup.position.x,
+          y: slashGroup.position.y,
+          z: slashGroup.position.z,
+          dirX,
+          dirZ,
+          life: 0.52,
+          maxLife: 0.52,
+          speed: 24,
+          hitSet: new Set(),
+          isPlayer,
+          dmg,
+        });
+        const kinDome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.8, 16, 12),
+          new THREE.MeshBasicMaterial({ color: '#A855F7', transparent: true, opacity: 0.5 })
+        );
+        kinDome.position.set(origin.x, origin.y + 1.0, origin.z);
+        this.scene.add(kinDome);
+        this.skillEffects.push({
+          kind: 'dome',
+          mesh: kinDome,
+          x: origin.x,
+          y: origin.y + 1.0,
+          z: origin.z,
+          dirX,
+          dirZ,
+          life: 0.5,
+          maxLife: 0.5,
+          isPlayer,
+          dmg,
+        });
+        this.applySkillAoE(origin.x, origin.z, 11.5, dmg, isPlayer, 'push');
+        break;
+      }
+      case 'dokter': {
+        const mandala = buildSkillMandalaMesh();
+        mandala.position.set(origin.x + dirX * 2.2, origin.y + 1.55, origin.z + dirZ * 2.2);
+        mandala.rotation.y = yaw;
+        this.scene.add(mandala);
+        this.skillEffects.push({
+          kind: 'mandala',
+          mesh: mandala,
+          x: mandala.position.x,
+          y: mandala.position.y,
+          z: mandala.position.z,
+          dirX,
+          dirZ,
+          life: 1.05,
+          maxLife: 1.05,
+          isPlayer,
+          dmg,
+        });
+        for (let k = -2; k <= 2; k += 1) {
+          const ang = yaw + k * 0.24;
+          const orb = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.36, 1),
+            new THREE.MeshBasicMaterial({ color: '#FBBF24' })
+          );
+          const ox = mandala.position.x;
+          const oy = mandala.position.y;
+          const oz = mandala.position.z;
+          orb.position.set(ox, oy, oz);
+          this.scene.add(orb);
+          this.projectiles.push({
+            mesh: orb,
+            x: ox,
+            y: oy,
+            z: oz,
+            vx: Math.sin(ang) * 34,
+            vy: 0,
+            vz: Math.cos(ang) * 34,
+            life: 1.15,
+            fromBoss: false,
+          });
+        }
+        if (isPlayer) {
+          this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 28);
+          this.spawnHitRing(origin.x, origin.y + 0.4, origin.z, '#FBBF24');
+        }
+        this.applySkillAoE(origin.x, origin.z, 9.5, dmg * 0.85, isPlayer, 'push');
+        break;
+      }
+    }
   }
 
   private getMissionMeta(): { title: string; hint: string; target: { x: number; z: number } | null } {
@@ -2048,6 +2553,7 @@ export class OpenWorldCityEngine {
       this.scene.add(rig.root);
       this.heroAllies.push({
         rig,
+        charId: ad.charId,
         label: ad.label,
         x: ad.x,
         z: ad.z,
@@ -2056,6 +2562,7 @@ export class OpenWorldCityEngine {
         yaw: 0,
         attackTimer: 0.6 + idx * 0.25,
         punchAnimTimer: 0,
+        skillTimer: 3.5 + idx * 1.4,
         phase: idx * 1.4,
       });
     });
@@ -2386,6 +2893,7 @@ export class OpenWorldCityEngine {
     if (k === 'e') this.enterOrExitNearbyVehicle();
     if (k === 'f') this.triggerWebAttack();
     if (k === 'v' || k === 'j') this.triggerMeleeCombo();
+    if (k === 'q' || k === 'r') this.triggerHeroSkill();
     if (k === 'g') this.triggerSkyWebSwing();
     if (k === 'l') this.triggerLampZip();
     if (k === 'h' && this.vehicle === 'car') audioEngine.playCarHorn();
@@ -2586,6 +3094,7 @@ export class OpenWorldCityEngine {
     // 2A. AI Marvel-Parody Superhero Allies assisting against Ninjas!
     for (const ally of this.heroAllies) {
       if (ally.punchAnimTimer > 0) ally.punchAnimTimer = Math.max(0, ally.punchAnimTimer - dt);
+      if (ally.skillTimer > 0) ally.skillTimer = Math.max(0, ally.skillTimer - dt);
       let nearestNinja: NinjaEnemy | null = null;
       let nearestDist = 42;
       for (const nj of this.ninjaEnemies) {
@@ -2601,7 +3110,18 @@ export class OpenWorldCityEngine {
         const dx = nearestNinja.x - ally.x;
         const dz = nearestNinja.z - ally.z;
         ally.yaw = Math.atan2(dx, dz);
-        if (nearestDist > 3.2) {
+        if (nearestDist < 12 && ally.skillTimer <= 0) {
+          ally.skillTimer = 7.5;
+          ally.punchAnimTimer = 0.45;
+          const allyY = this.sampleSurfaceHeight(ally.x, ally.z);
+          this.castHeroSkillForActor(
+            ally.charId,
+            () => ({ x: ally.x, y: allyY, z: ally.z }),
+            ally.yaw,
+            34,
+            false
+          );
+        } else if (nearestDist > 3.2) {
           const nextA = this.resolveBuildingCollision(
             ally.x + Math.sin(ally.yaw) * 9.5 * dt,
             ally.z + Math.cos(ally.yaw) * 9.5 * dt,
@@ -2917,6 +3437,99 @@ export class OpenWorldCityEngine {
         this.crackDecals.splice(i, 1);
       }
     }
+
+    // 8. Update 3D Hero Signature Skill Effects
+    for (let i = this.skillEffects.length - 1; i >= 0; i -= 1) {
+      const sk = this.skillEffects[i];
+      sk.life -= dt;
+      const frac = 1 - Math.max(0, sk.life / sk.maxLife);
+
+      if (sk.kind === 'dome' || sk.kind === 'web_burst') {
+        const grow = 1 + frac * 5.2;
+        sk.mesh.scale.setScalar(grow);
+        sk.mesh.rotation.y += dt * 4.5;
+        sk.mesh.traverse((ch) => {
+          if (ch instanceof THREE.Mesh && ch.material instanceof THREE.MeshBasicMaterial) {
+            ch.material.opacity = (1 - frac) * 0.72;
+          }
+        });
+      } else if (sk.kind === 'beam') {
+        const pulse = 1 + Math.sin(this.animTime * 42) * 0.25;
+        const fade = Math.max(0.05, 1 - frac);
+        sk.mesh.scale.set(pulse * fade, pulse * fade, 1);
+      } else if (sk.kind === 'lightning') {
+        const flicker = Math.sin(this.animTime * 60) > -0.3 ? 1 : 0.35;
+        sk.mesh.scale.set(flicker, 1, flicker);
+      } else if (sk.kind === 'spikes') {
+        const rise = frac < 0.25 ? frac / 0.25 : 1 - (frac - 0.25) / 0.75;
+        sk.mesh.scale.set(1, Math.max(0.08, rise * 1.35), 1);
+      } else if (sk.kind === 'mandala') {
+        sk.mesh.rotation.z += dt * 6.5;
+        const s = 0.8 + Math.sin(frac * Math.PI) * 0.55;
+        sk.mesh.scale.setScalar(s);
+      } else if (sk.kind === 'boomerang') {
+        sk.mesh.rotation.y += dt * 18;
+        if (frac < 0.48) {
+          sk.x += sk.dirX * (sk.speed || 34) * dt;
+          sk.z += sk.dirZ * (sk.speed || 34) * dt;
+        } else if (sk.ownerPos) {
+          const own = sk.ownerPos();
+          const dx = own.x - sk.x;
+          const dz = own.z - sk.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.4) {
+            sk.x += (dx / d) * 38 * dt;
+            sk.y += (own.y + 1.35 - sk.y) * Math.min(1, dt * 8);
+            sk.z += (dz / d) * 38 * dt;
+          }
+          if (frac > 0.55 && d < 1.8) sk.life = 0;
+        }
+        sk.mesh.position.set(sk.x, sk.y, sk.z);
+        for (const nj of this.ninjaEnemies) {
+          if (!nj.defeated && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 2.8) {
+            sk.hitSet?.add(nj);
+            this.damageNinja(nj, sk.dmg);
+          }
+        }
+        if (sk.isPlayer) {
+          for (const dm of this.dummies) {
+            if (!sk.hitSet?.has(dm) && Math.hypot(dm.x - sk.x, dm.z - sk.z) < 2.6) {
+              sk.hitSet?.add(dm);
+              dm.wobble = 1;
+              this.trainingHits += 1;
+              this.spawnHitRing(dm.x, 1.5, dm.z, '#EF4444');
+            }
+          }
+          if (!this.bossDefeated && !sk.hitSet?.has('boss') && Math.hypot(this.dragonX - sk.x, this.dragonZ - sk.z) < 6.4) {
+            sk.hitSet?.add('boss');
+            this.damageBossBySkill(sk.dmg, sk.x, sk.y, sk.z);
+          }
+        }
+      } else if (sk.kind === 'slash') {
+        sk.x += sk.dirX * (sk.speed || 24) * dt;
+        sk.z += sk.dirZ * (sk.speed || 24) * dt;
+        sk.mesh.position.set(sk.x, sk.y, sk.z);
+        sk.mesh.scale.setScalar(1 + frac * 1.8);
+        for (const nj of this.ninjaEnemies) {
+          if (!nj.defeated && !sk.hitSet?.has(nj) && Math.hypot(nj.x - sk.x, nj.z - sk.z) < 3.4) {
+            sk.hitSet?.add(nj);
+            this.damageNinja(nj, sk.dmg * 0.7);
+          }
+        }
+      }
+
+      if (sk.life <= 0) {
+        this.scene.remove(sk.mesh);
+        sk.mesh.traverse((ch) => {
+          if (ch instanceof THREE.Mesh) {
+            ch.geometry.dispose();
+            if (Array.isArray(ch.material)) ch.material.forEach((m) => m.dispose());
+            else ch.material.dispose();
+          }
+        });
+        this.skillEffects.splice(i, 1);
+      }
+    }
   }
 
   private stepSimulation(dt: number) {
@@ -2925,6 +3538,9 @@ export class OpenWorldCityEngine {
     if (this.webShotAnimTimer > 0) this.webShotAnimTimer -= dt;
     if (this.meleeCooldown > 0) this.meleeCooldown -= dt;
     if (this.meleeAnimTimer > 0) this.meleeAnimTimer -= dt;
+    if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - dt);
+    if (this.skillAnimTimer > 0) this.skillAnimTimer = Math.max(0, this.skillAnimTimer - dt);
+    if (this.heroSpeedBuffTimer > 0) this.heroSpeedBuffTimer = Math.max(0, this.heroSpeedBuffTimer - dt);
     if (this.combatRedFlash > 0) this.combatRedFlash = Math.max(0, this.combatRedFlash - dt * 2.1);
     if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
 
@@ -3206,7 +3822,8 @@ export class OpenWorldCityEngine {
         const mag = Math.hypot(moveX, moveZ);
         if (mag > 0.12) {
           this.danceTimer = 0;
-          const speedFoot = this.isVenomMode ? 15.8 : this.isSpiderMode ? 14.8 : 12.2;
+          const baseFoot = this.isVenomMode ? 15.8 : this.isSpiderMode ? 14.8 : 12.2;
+          const speedFoot = baseFoot + (this.heroSpeedBuffTimer > 0 ? 4.8 : 0);
           const sin = Math.sin(this.cameraYawOffset);
           const cos = Math.cos(this.cameraYawOffset);
           const wx = (moveX * cos + moveZ * sin) / mag;
@@ -3268,27 +3885,29 @@ export class OpenWorldCityEngine {
 
       if (this.danceTimer > 0) this.danceTimer -= dt;
       const footClip =
-        this.meleeAnimTimer > 0
-          ? this.meleeComboStep === 0
-            ? 'MeleePunch1'
-            : this.meleeComboStep === 1
-              ? 'MeleePunch2'
-              : 'MeleeKick'
-          : this.webShotAnimTimer > 0
-            ? 'WebShot'
-            : this.isLampZipping
-              ? 'LampZip'
-              : this.isSkySwinging
-                ? 'WebSwing'
-                : this.perchedLamp !== null
-                  ? 'Perch'
-                  : action === 'jump'
-                    ? this.vy < -14 ? 'HeroDrop' : 'Jump'
-                    : action === 'dance'
-                      ? 'Dance'
-                      : action === 'run'
-                        ? this.isSpiderMode ? 'NarutoRun' : 'Run'
-                        : 'Idle';
+        this.skillAnimTimer > 0
+          ? this.skillAnimClip
+          : this.meleeAnimTimer > 0
+            ? this.meleeComboStep === 0
+              ? 'MeleePunch1'
+              : this.meleeComboStep === 1
+                ? 'MeleePunch2'
+                : 'MeleeKick'
+            : this.webShotAnimTimer > 0
+              ? 'WebShot'
+              : this.isLampZipping
+                ? 'LampZip'
+                : this.isSkySwinging
+                  ? 'WebSwing'
+                  : this.perchedLamp !== null
+                    ? 'Perch'
+                    : action === 'jump'
+                      ? this.vy < -14 ? 'HeroDrop' : 'Jump'
+                      : action === 'dance'
+                        ? 'Dance'
+                        : action === 'run'
+                          ? this.isSpiderMode ? 'NarutoRun' : 'Run'
+                          : 'Idle';
       animateCharacterRig(this.charRig, footClip, this.animTime, dt);
 
       // Anchor 3D webRope directly from raised right hand during WebSwing & LampZip!
@@ -3505,6 +4124,7 @@ export class OpenWorldCityEngine {
       radarEnemies.push({ x: this.dragonX, z: this.dragonZ, isBoss: true });
     }
 
+    const activeSkill = HERO_SKILLS[this.activeCharId];
     this.callbacks.onHudUpdate({
       vehicle: this.vehicle,
       activeCharId: this.activeCharId,
@@ -3533,6 +4153,11 @@ export class OpenWorldCityEngine {
       playerMaxHp: this.playerMaxHp,
       heroLevel: this.heroLevel,
       heroPower: this.heroPower,
+      activeSkillName: activeSkill.name,
+      activeSkillShortLabel: activeSkill.shortLabel,
+      activeSkillColor: activeSkill.colorHex,
+      skillCooldown: Number(this.skillCooldown.toFixed(1)),
+      skillMaxCooldown: this.skillMaxCooldown,
       cutscenePhase: this.cutscenePhase,
       cutsceneCaption: this.cutsceneCaption,
       missionStep: this.missionStep,

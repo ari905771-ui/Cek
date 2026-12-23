@@ -31,11 +31,12 @@ import {
   WifiOff,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import { ArcadeHallModal } from './ArcadeHallModal';
 import { ClothingShopModal } from './ClothingShopModal';
 import { audioEngine } from '../game/audio';
-import { CHARACTERS, SKINS } from '../game/characters';
+import { CHARACTERS, HERO_SKILLS, SKINS } from '../game/characters';
 import { OpenWorldCityEngine, type OpenWorldHudSnapshot } from '../game/openWorldEngine';
 import {
   WORLD_EMOTES,
@@ -118,6 +119,11 @@ export function OpenWorldView({
     playerMaxHp: 100,
     heroLevel: 1,
     heroPower: 25,
+    activeSkillName: HERO_SKILLS[save.selectedCharacterId].name,
+    activeSkillShortLabel: HERO_SKILLS[save.selectedCharacterId].shortLabel,
+    activeSkillColor: HERO_SKILLS[save.selectedCharacterId].colorHex,
+    skillCooldown: 0,
+    skillMaxCooldown: HERO_SKILLS[save.selectedCharacterId].cooldownSec,
     cutscenePhase: 'walk_buy',
     cutsceneCaption: '',
     missionStep: 0,
@@ -567,6 +573,7 @@ export function OpenWorldView({
               <div className="grid grid-cols-3 gap-1.5">
                 {CHARACTERS.map((char) => {
                   const active = hud.activeCharId === char.id;
+                  const sk = HERO_SKILLS[char.id];
                   return (
                     <button
                       key={char.id}
@@ -585,7 +592,9 @@ export function OpenWorldView({
                         />
                         <span className="truncate text-[10px] font-black">{char.name}</span>
                       </div>
-                      <span className="mt-0.5 line-clamp-1 text-[8px] text-slate-400">{char.role}</span>
+                      <span className="mt-0.5 line-clamp-1 text-[8px] font-bold" style={{ color: sk.colorHex }}>
+                        ⚡ {sk.name}
+                      </span>
                     </button>
                   );
                 })}
@@ -811,11 +820,11 @@ export function OpenWorldView({
             )}
 
             {hud.vehicle === 'foot' ? (
-              <div className="pointer-events-auto grid grid-cols-3 gap-1 sm:gap-1.5">
+              <div className="pointer-events-auto grid grid-cols-4 gap-1 sm:gap-1.5">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerEmote('💃', true)}
-                  className="flex h-11 w-12 flex-col items-center justify-center rounded-2xl border border-pink-400/55 bg-pink-500/25 text-white active:scale-95 sm:h-12 sm:w-14"
+                  className="flex h-11 w-11 flex-col items-center justify-center rounded-2xl border border-pink-400/55 bg-pink-500/25 text-white active:scale-95 sm:h-12 sm:w-13"
                 >
                   <span className="text-sm leading-none">💃</span>
                   <span className="text-[9px] font-extrabold">Joget</span>
@@ -823,7 +832,7 @@ export function OpenWorldView({
                 <button
                   type="button"
                   onPointerDown={() => engineRef.current?.triggerSkyWebSwing()}
-                  className={`flex h-11 w-12 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-14 ${
+                  className={`flex h-11 w-11 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-13 ${
                     hud.isSkySwinging
                       ? 'border-cyan-200 bg-cyan-500/85'
                       : 'border-cyan-400/70 bg-cyan-900/75'
@@ -835,7 +844,7 @@ export function OpenWorldView({
                 <button
                   type="button"
                   onPointerDown={() => engineRef.current?.triggerLampZip()}
-                  className={`flex h-11 w-12 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-14 ${
+                  className={`flex h-11 w-11 flex-col items-center justify-center rounded-2xl border text-white shadow-lg active:scale-95 sm:h-12 sm:w-13 ${
                     hud.isLampZipping || hud.isPerchedOnLamp
                       ? 'border-yellow-200 bg-amber-500/85 text-slate-950'
                       : hud.hasNearLamp
@@ -854,8 +863,48 @@ export function OpenWorldView({
                 </button>
                 <button
                   type="button"
+                  onPointerDown={() => engineRef.current?.triggerJumpOrHorn()}
+                  className="flex h-11 w-11 flex-col items-center justify-center rounded-2xl border border-sky-400/55 bg-sky-500/25 text-white active:scale-95 sm:h-12 sm:w-13"
+                >
+                  <ArrowUp className="h-4 w-4 text-sky-300" />
+                  <span className="text-[9px] font-extrabold uppercase">Lompat</span>
+                </button>
+
+                {/* ROW 2: Hero Signature SKIL (2 cols) + Pukul + Jaring */}
+                <button
+                  type="button"
+                  onPointerDown={() => engineRef.current?.triggerHeroSkill()}
+                  disabled={hud.skillCooldown > 0}
+                  className={`relative col-span-2 flex h-12 flex-col items-center justify-center overflow-hidden rounded-2xl border px-2 text-white shadow-xl transition active:scale-95 sm:h-13 ${
+                    hud.skillCooldown > 0 ? 'border-slate-600 bg-slate-950/90 opacity-80' : 'bg-slate-950/90'
+                  }`}
+                  style={{
+                    borderColor: hud.skillCooldown > 0 ? undefined : hud.activeSkillColor,
+                    boxShadow: hud.skillCooldown > 0 ? undefined : `0 0 14px ${hud.activeSkillColor}55`,
+                  }}
+                >
+                  {hud.skillCooldown > 0 && (
+                    <div
+                      className="absolute inset-y-0 left-0 bg-white/15 transition-all"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (1 - hud.skillCooldown / Math.max(0.1, hud.skillMaxCooldown)) * 100))}%`,
+                      }}
+                    />
+                  )}
+                  <div className="relative z-10 flex items-center gap-1">
+                    <Zap className="h-4 w-4 shrink-0" style={{ color: hud.activeSkillColor }} />
+                    <span className="truncate text-[10px] font-black uppercase">
+                      {hud.skillCooldown > 0 ? `${hud.skillCooldown}s` : hud.activeSkillShortLabel}
+                    </span>
+                  </div>
+                  <span className="relative z-10 max-w-full truncate text-[8px] font-bold text-slate-300">
+                    {hud.skillCooldown > 0 ? 'Isi Skil...' : 'SKIL (Q)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onPointerDown={() => engineRef.current?.triggerMeleeCombo()}
-                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-orange-400/75 bg-gradient-to-br from-orange-600/85 to-red-700/85 text-white shadow-lg active:scale-95 sm:h-13 sm:w-14"
+                  className="flex h-12 w-11 flex-col items-center justify-center rounded-2xl border border-orange-400/75 bg-gradient-to-br from-orange-600/85 to-red-700/85 text-white shadow-lg active:scale-95 sm:h-13 sm:w-13"
                 >
                   <Swords className="h-4 w-4 text-amber-200" />
                   <span className="text-[9px] font-black uppercase">Pukul</span>
@@ -863,18 +912,10 @@ export function OpenWorldView({
                 <button
                   type="button"
                   onPointerDown={() => engineRef.current?.triggerWebAttack()}
-                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-rose-400/70 bg-gradient-to-br from-red-600/80 to-blue-600/80 text-white shadow-lg active:scale-95 sm:h-13 sm:w-14"
+                  className="flex h-12 w-11 flex-col items-center justify-center rounded-2xl border border-rose-400/70 bg-gradient-to-br from-red-600/80 to-blue-600/80 text-white shadow-lg active:scale-95 sm:h-13 sm:w-13"
                 >
                   <Crosshair className="h-4 w-4 text-white" />
                   <span className="text-[9px] font-black uppercase">Jaring</span>
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={() => engineRef.current?.triggerJumpOrHorn()}
-                  className="flex h-12 w-12 flex-col items-center justify-center rounded-2xl border border-sky-400/55 bg-sky-500/25 text-white active:scale-95 sm:h-13 sm:w-14"
-                >
-                  <ArrowUp className="h-4 w-4 text-sky-300" />
-                  <span className="text-[9px] font-extrabold uppercase">Lompat</span>
                 </button>
               </div>
             ) : (

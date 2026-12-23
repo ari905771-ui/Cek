@@ -1332,7 +1332,7 @@ export function animateCharacterRig(rig: CharacterRig, clip: AnimationClipName, 
   // Frame-rate-independent smooth spring damping (zero stiff snapping!)
   const safeDt = Math.min(0.06, Math.max(0.001, dt));
   const dampSpeed =
-    clip === 'MeleePunch1' || clip === 'MeleePunch2' || clip === 'MeleeKick' || clip === 'HeroSlam'
+    clip === 'MeleePunch1' || clip === 'MeleePunch2' || clip === 'MeleeKick' || clip === 'HeroSlam' || clip === 'SkillCast'
       ? 24
       : clip === 'HeroDrop' || clip === 'WebSwing' || clip === 'LampZip' || clip === 'NinjaPanic'
       ? 18
@@ -1574,6 +1574,21 @@ export function animateCharacterRig(rig: CharacterRig, clip: AnimationClipName, 
     lLz = 0.08;
     rLx = 0.72;
     rLz = -0.08;
+  } else if (clip === 'SkillCast') {
+    const pulse = Math.sin(timeSec * 16) * 0.08;
+    bY = 0.14;
+    bRx = -0.16;
+    hRx = -0.14;
+    lAx = -1.78 + pulse;
+    lAy = 0.35;
+    lAz = 0.62;
+    rAx = -1.78 - pulse;
+    rAy = -0.35;
+    rAz = -0.62;
+    lLx = -0.26;
+    lLz = 0.16;
+    rLx = 0.34;
+    rLz = -0.16;
   } else if (clip === 'MeleePunch1') {
     bRx = 0.22;
     bRy = 0.48;
@@ -3565,6 +3580,96 @@ export function buildAsphaltCrackMesh(scale = 1): THREE.Group {
   g.scale.setScalar(scale);
   return g;
 }
+
+export function buildSkillShieldDiscMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const redMat = new THREE.MeshStandardMaterial({ color: '#DC2626', emissive: '#991B1B', emissiveIntensity: 0.45, metalness: 0.7, roughness: 0.2 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#F8FAFC', emissive: '#E0F2FE', emissiveIntensity: 0.35, metalness: 0.65, roughness: 0.2 });
+  const blueMat = new THREE.MeshStandardMaterial({ color: '#1D4ED8', emissive: '#38BDF8', emissiveIntensity: 0.45, metalness: 0.7, roughness: 0.2 });
+
+  const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.08, 20), redMat);
+  const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.49, 0.49, 0.09, 20), whiteMat);
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.1, 20), redMat);
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.11, 16), blueMat);
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), whiteMat);
+  star.scale.set(1, 0.35, 1);
+  star.position.y = 0.04;
+  const trailRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.76, 0.05, 8, 24),
+    new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.7 })
+  );
+  trailRing.rotation.x = Math.PI / 2;
+  g.add(outer, mid, inner, core, star, trailRing);
+  return g;
+}
+
+export function buildSkillLightningMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const boltMat = new THREE.MeshBasicMaterial({ color: '#BAE6FD' });
+  const glowMat = new THREE.MeshBasicMaterial({ color: '#38BDF8', transparent: true, opacity: 0.48 });
+  const segOffsets = [
+    { x: 0.4, y: 12.5, z: 0.2, rx: 0.15, rz: 0.26, h: 4.5 },
+    { x: -0.35, y: 8.6, z: -0.25, rx: -0.18, rz: -0.32, h: 4.2 },
+    { x: 0.28, y: 4.8, z: 0.2, rx: 0.14, rz: 0.28, h: 4.2 },
+    { x: 0, y: 1.4, z: 0, rx: -0.1, rz: -0.2, h: 3.4 },
+  ];
+  segOffsets.forEach((s) => {
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, s.h, 6), boltMat);
+    core.position.set(s.x, s.y, s.z);
+    core.rotation.set(s.rx, 0, s.rz);
+    const aura = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.46, s.h, 6), glowMat);
+    aura.position.copy(core.position);
+    aura.rotation.copy(core.rotation);
+    g.add(core, aura);
+  });
+  const impactGlow = new THREE.Mesh(
+    new THREE.RingGeometry(0.4, 2.8, 20),
+    new THREE.MeshBasicMaterial({ color: '#7DD3FC', side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
+  impactGlow.rotation.x = -Math.PI / 2;
+  impactGlow.position.y = 0.08;
+  g.add(impactGlow);
+  return g;
+}
+
+export function buildSkillSpikesMesh(colorHex = '#18181B', glowHex = '#A855F7'): THREE.Group {
+  const g = new THREE.Group();
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: glowHex,
+    emissiveIntensity: 0.42,
+    roughness: 0.25,
+    metalness: 0.3,
+  });
+  const tipMat = new THREE.MeshBasicMaterial({ color: '#F8FAFC' });
+  for (let i = 0; i < 8; i += 1) {
+    const ang = (i / 8) * Math.PI * 2;
+    const dist = 2.6 + (i % 2) * 1.4;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.34, 3.6 + (i % 3) * 0.7, 7), darkMat);
+    spike.position.set(Math.sin(ang) * dist, 1.5, Math.cos(ang) * dist);
+    spike.rotation.set(Math.cos(ang) * 0.34, 0, -Math.sin(ang) * 0.34);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 12), tipMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = -1.2;
+    spike.add(rim);
+    g.add(spike);
+  }
+  return g;
+}
+
+export function buildSkillMandalaMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const goldMat = new THREE.MeshBasicMaterial({ color: '#FBBF24', side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+  const amberMat = new THREE.MeshBasicMaterial({ color: '#F97316', side: THREE.DoubleSide, transparent: true, opacity: 0.78 });
+  const outer = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.38, 28), goldMat);
+  const inner = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.38, 24), amberMat);
+  const sq1 = new THREE.Mesh(new THREE.RingGeometry(1.42, 1.58, 4), goldMat);
+  const sq2 = new THREE.Mesh(new THREE.RingGeometry(1.42, 1.58, 4), amberMat);
+  sq2.rotation.z = Math.PI / 4;
+  g.add(outer, inner, sq1, sq2);
+  return g;
+}
+
 
 
 

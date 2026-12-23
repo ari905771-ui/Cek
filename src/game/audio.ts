@@ -1,3 +1,5 @@
+import type { CharacterId } from './types';
+
 type FootstepSurface = 'asphalt' | 'metal' | 'wood' | 'stone' | 'rail';
 
 class RunnerDashAudioEngine {
@@ -726,6 +728,65 @@ class RunnerDashAudioEngine {
     this.playNoiseBurst(540, 'lowpass', 0.85, 0.34, v * 1.45, 120, 0);
     this.playNoiseBurst(2350, 'bandpass', 1.9, 0.14, v * 1.15, 640, 0.015);
     this.playNoiseBurst(1600, 'bandpass', 1.3, 0.22, v * 0.85, 380, 0.09);
+  }
+
+  public playHeroSkill(charId: CharacterId) {
+    const v = this.sfxGain * 1.15;
+    if (v <= 0.002) return;
+    switch (charId) {
+      case 'spider':
+        this.playWebShot();
+        this.playTone(540, 0.22, 'triangle', v * 0.8, 190, 0.02);
+        this.playNoiseBurst(2800, 'bandpass', 1.8, 0.2, v * 0.9, 950, 0.04);
+        break;
+      case 'fictor':
+        this.playNoiseBurst(620, 'bandpass', 0.9, 0.28, v * 1.0, 2100, 0);
+        this.playTone(260, 0.18, 'triangle', v * 0.85, 520, 0);
+        this.playTone(523.25, 0.24, 'sine', v * 0.75, 783.99, 0.08);
+        break;
+      case 'roblox':
+        // Vibranium shield boomerang clang + spin whoosh
+        this.playTone(880, 0.26, 'sine', v * 0.85, 1240, 0);
+        this.playTone(1320, 0.22, 'triangle', v * 0.55, 660, 0.03);
+        this.playNoiseBurst(1400, 'bandpass', 2.4, 0.26, v * 0.75, 2600, 0.02);
+        break;
+      case 'runner':
+        this.playAsphaltSlam(1.45);
+        this.playTone(95, 0.45, 'triangle', v * 0.9, 34, 0.02);
+        break;
+      case 'robot':
+        // Arc reactor charge + high-energy Unibeam plasma blast
+        this.playTone(280, 0.16, 'sine', v * 0.75, 1120, 0);
+        this.playTone(640, 0.42, 'triangle', v * 0.9, 210, 0.09);
+        this.playNoiseBurst(2200, 'bandpass', 1.3, 0.36, v * 1.15, 750, 0.08);
+        break;
+      case 'venom':
+        // Symbiote tendril eruption + deep snarl
+        this.playTone(88, 0.38, 'triangle', v * 1.05, 36, 0);
+        this.playNoiseBurst(780, 'lowpass', 1.2, 0.34, v * 1.15, 260, 0.02);
+        this.playNoiseBurst(2600, 'bandpass', 2.1, 0.14, v * 0.85, 1100, 0.07);
+        break;
+      case 'anime':
+        // Bifrost lightning crackle + thunder rumble
+        this.playNoiseBurst(3400, 'highpass', 1.4, 0.14, v * 1.25, 1400, 0);
+        this.playTone(1100, 0.12, 'sine', v * 0.7, 280, 0);
+        this.playTone(76, 0.55, 'triangle', v * 1.1, 30, 0.06);
+        this.playNoiseBurst(360, 'lowpass', 0.9, 0.5, v * 1.2, 110, 0.06);
+        break;
+      case 'ninja':
+        // Dual vibranium claw slash + kinetic dome pulse
+        this.playNoiseBurst(2900, 'bandpass', 2.4, 0.1, v * 1.0, 1100, 0);
+        this.playNoiseBurst(3100, 'bandpass', 2.4, 0.1, v * 1.0, 1200, 0.1);
+        this.playTone(180, 0.3, 'sine', v * 0.95, 62, 0.12);
+        break;
+      case 'dokter':
+        // Golden Eldritch Mandala portal chimes
+        this.playTone(587.33, 0.25, 'sine', v * 0.75, undefined, 0);
+        this.playTone(880, 0.25, 'sine', v * 0.7, undefined, 0.06);
+        this.playTone(1174.66, 0.34, 'triangle', v * 0.75, undefined, 0.12);
+        this.playNoiseBurst(1600, 'bandpass', 1.2, 0.32, v * 0.65, 2900, 0.02);
+        break;
+    }
   }
 }
 

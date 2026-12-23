@@ -1,4 +1,4 @@
-name: Build Android APK (Android 17)
+name: Build Android APK (Spiderme)
 
 on:
   push:
@@ -15,17 +15,17 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build APK Android 17 (API 37)
+    name: Build APK Spiderme (Android)
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24 (Required by Capacitor CLI)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -33,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Locate & Configure Android SDK (API 36 / API 35 Stable for Android 17)
+      - name: Locate & Configure Android SDK (API 36 / API 35 Stable)
         id: sdk
         shell: bash
         run: |
@@ -71,17 +71,18 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" > /dev/null 2>&1 || true
 
-          # Query available packages first so missing platforms;android-37 never crashes sdkmanager
           PKG_LIST="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
+          BT_36="$(echo "$PKG_LIST" | grep -oE 'build-tools;36\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
+          BT_35="$(echo "$PKG_LIST" | grep -oE 'build-tools;35\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)"
+          [ -z "$BT_35" ] && BT_35="build-tools;35.0.0"
+
           API_LEVEL=""
-          if echo "$PKG_LIST" | grep -q "platforms;android-37"; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" "build-tools;36.0.0" && API_LEVEL="37"
-          fi
-          if [ -z "$API_LEVEL" ] && echo "$PKG_LIST" | grep -q "platforms;android-36"; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" && API_LEVEL="36"
+          if echo "$PKG_LIST" | grep -q "platforms;android-36"; then
+            BT_TARGET="${BT_36:-$BT_35}"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "$BT_TARGET" && API_LEVEL="36"
           fi
           if [ -z "$API_LEVEL" ]; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" && API_LEVEL="35"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "$BT_35" && API_LEVEL="35"
           fi
 
           if [ -z "$API_LEVEL" ]; then
@@ -90,7 +91,7 @@ jobs:
           fi
 
           echo "api=$API_LEVEL" >> "$GITHUB_OUTPUT"
-          echo "Selected API level: $API_LEVEL (100% kompatibel dengan Android 17)"
+          echo "Selected API level: $API_LEVEL"
           ls -la "$SDK_ROOT/platforms" 2>/dev/null || true
           ls -la "$SDK_ROOT/build-tools" 2>/dev/null || true
 
@@ -109,7 +110,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure Android 17 (API ${{ steps.sdk.outputs.api }}), Landscape Fullscreen & Icons
+      - name: Configure Spiderme Android (API ${{ steps.sdk.outputs.api }}), Landscape Fullscreen & Icons
         env:
           ANDROID_TARGET_API: ${{ steps.sdk.outputs.api }}
           ANDROID_MIN_API: 24
@@ -128,12 +129,12 @@ jobs:
       - name: Rename APK output
         run: |
           mkdir -p apk-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/Spiderme-Android17-API${{ steps.sdk.outputs.api }}-v${{ github.run_number }}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "apk-output/Spiderme-Android-API${{ steps.sdk.outputs.api }}-v${{ github.run_number }}.apk"
           ls -lh apk-output/
 
       - name: Upload APK Artifact (Download di Tab Actions)
         uses: actions/upload-artifact@v4
         with:
-          name: Spiderme-Android17-APK
+          name: Spiderme-Android-APK
           path: apk-output/*.apk
           retention-days: 30

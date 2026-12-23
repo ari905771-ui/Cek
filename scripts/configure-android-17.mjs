@@ -70,7 +70,7 @@ if (fs.existsSync(manifestPath)) {
       'android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"\n            android:resizeableActivity="true"'
     );
   }
-  if (!manifest.includes('android:keepScreenOn=')) {
+  if (!manifest.includes('android:largeHeap=')) {
     manifest = manifest.replace(
       '<application',
       '<application\n        android:largeHeap="true"'

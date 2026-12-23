@@ -120,6 +120,80 @@ export const CHARACTERS: CharacterDef[] = [
   },
 ];
 
+export interface HeroSkillMeta {
+  name: string;
+  shortLabel: string;
+  description: string;
+  cooldownSec: number;
+  colorHex: string;
+}
+
+export const HERO_SKILLS: Record<CharacterId, HeroSkillMeta> = {
+  spider: {
+    name: 'Jaring Ledak Metro',
+    shortLabel: 'Jaring X',
+    description: 'Ledakan 8 jaring listrik yang menarik & melumpuhkan musuh sekitar.',
+    cooldownSec: 4.5,
+    colorHex: '#38BDF8',
+  },
+  fictor: {
+    name: 'Serbuan Geng Arie',
+    shortLabel: 'Serbuan',
+    description: 'Dash cepat Geng Arie + gelombang kejut emas & boost kecepatan lari.',
+    cooldownSec: 4.0,
+    colorHex: '#FACC15',
+  },
+  roblox: {
+    name: 'Lempar Tameng Bintang',
+    shortLabel: 'Tameng',
+    description: 'Melempar tameng bintang bumerang menembus barisan musuh lalu kembali.',
+    cooldownSec: 4.2,
+    colorHex: '#EF4444',
+  },
+  runner: {
+    name: 'Gempa Aspal Hulek',
+    shortLabel: 'Gempa',
+    description: 'Hantaman tinju ganda meretakkan aspal & mementalkan semua musuh.',
+    cooldownSec: 5.5,
+    colorHex: '#22C55E',
+  },
+  robot: {
+    name: 'Laser Reaktor Unibeam',
+    shortLabel: 'Unibeam',
+    description: 'Menembakkan sinar laser plasma biru jarak jauh menembus banyak target.',
+    cooldownSec: 4.8,
+    colorHex: '#0EA5E9',
+  },
+  venom: {
+    name: 'Taring Symbiote Vidoom',
+    shortLabel: 'Taring',
+    description: 'Memunculkan 8 duri tentakel gelap dari tanah & menyerap +22 HP.',
+    cooldownSec: 5.0,
+    colorHex: '#A855F7',
+  },
+  anime: {
+    name: 'Petir Langit Bifrost',
+    shortLabel: 'Petir',
+    description: 'Memanggil sambaran petir biru-emas dari langit menghantam musuh.',
+    cooldownSec: 5.2,
+    colorHex: '#60A5FA',
+  },
+  ninja: {
+    name: 'Ledakan Cakar Vibranium',
+    shortLabel: 'Kinetik',
+    description: 'Sabetan cakar ganda + kubah energi vibranium ungu pemental musuh.',
+    cooldownSec: 4.2,
+    colorHex: '#C084FC',
+  },
+  dokter: {
+    name: 'Lingkaran Sihir Mandala',
+    shortLabel: 'Mandala',
+    description: 'Portal sihir emas menembak orb mistis + memulihkan +28 HP.',
+    cooldownSec: 5.5,
+    colorHex: '#F59E0B',
+  },
+};
+
 export const SKINS: SkinDef[] = [
   {
     id: 'spider_default',
